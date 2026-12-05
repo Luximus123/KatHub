@@ -1,0 +1,6106 @@
+-- KatHub - load with: loadstring(game:HttpGet("<raw github url>"))()
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local ISLAND_FOLDER_NAME = "SeaBossZone"    -- folder in workspace
+local ISLAND_PART_NAME   = "SeaBossIsland"  -- the block inside it you land on
+local COMPASS_TEXT       = "COMPASS"        -- on-screen compass that appears when the island spawns
+local BOSS_PANEL_TEXT    = "SEA BOSS"       -- boss panel text ("SEA BOSS | DAGON") = Dagon is up
+local ROD_NAME           = ""               -- force a specific rod (e.g. "Excalibur Rod"); "" = best rod you own
+local ROD_PRIORITY       = { "Excalibur Rod" } -- only used when rod stats can't be read: earlier = better
+local ROD_LUCK_WEIGHT    = 1
+local ROD_SPEED_WEIGHT   = 1
+local ROD_RETRY_COOLDOWN = 20
+local INVENTORY_KEYWORDS = { "Inventory", "Backpack", "Bag", "Storage", "Owned", "Items" }
+local SHOP_KEYWORDS      = { "Shop", "Store", "Merchant", "Purchase", "Market", "Buy" }
+local FISH_AUTO_MARKERS = { "Roll", "Unequip", "Casts" }        -- the Auto right of the Roll button
+local BOSS_AUTO_MARKERS = { "Stop At", "Sea Boss", "Leaves" }   -- the AUTO on the boss panel
+local WORLDS_OPEN_BUTTON_PATH = { "SidebarGui", "SidebarFrame", "WorldsBtn" }
+local WORLDS_MENU_OPEN_DELAY  = 1
+local WORLDS_GUI_NAME       = "WorldsGui"
+local LOBBY_WORLD_NAME      = "Lobby"
+local WORLD_TELEPORT_BUTTON = "Teleport"
+local DAGON_NAME         = "Dagon"          -- boss model in workspace (backup spawn check)
+local ISLAND_LAND_OFFSET = Vector3.new(0, 0, 0)
+local ISLAND_LAND_HEIGHT = 4
+local DAGON_ISLAND_CFRAME: CFrame? = nil
+local DAGON_FIGHT_CFRAME: CFrame?  = nil
+local LOBBY_CFRAME: CFrame?        = nil
+local CFG: any = {}
+CFG.SEA_WAIT_HEIGHT    = 10                   -- "Wait over water": platform top height (water is ~6)
+CFG.BOAT_MIN_DISTANCE  = 300                  -- "Boat mode": shorter trips just stay put
+CFG.BOAT_PARK_CLEARANCE = 0.5                 -- "Boat mode": gap between the hull's bottom and the island sand
+CFG.BOAT_HOP_DISTANCE  = 150
+CFG.BOAT_SINK_INTO_ISLAND = false             -- Boat mode: always sink the boat so the driver seat sits ON the sand (otherwise only when Dagon says "get on the raft")
+CFG.BOAT_FLOAT_AT_ISLAND  = true
+CFG.WEBHOOK_MAX_CARDS     = 40
+CFG.WATER_LEVEL           = 6
+CFG.BOAT_SEAT_ABOVE_SAND  = 1.5
+CFG.BOAT_HOP_DELAY     = 0.1
+CFG.BOAT_SAIL          = false                -- true = drive there at the boat's real speed instead of hopping
+CFG.BOAT_ARRIVE_EXTRA  = 25                   -- stop this many studs past half the boat's length
+CFG.RAID_KEYWORD         = "Raid"
+CFG.RAID_DIFFICULTY      = "Nightmare"  -- button clicked before starting each fight
+CFG.RAID_START_BUTTONS   = { "Start", "Enter", "Join", "Play", "Begin", "Fight", "Challenge" }
+CFG.RAID_DONE_TEXTS      = { "No attempts", "Out of attempts", "Limit reached", "Come back",
+	"Already completed", "Raid closed", "Raids closed", "Not enough" }
+CFG.RAID_OPEN_WORDS      = { "Open", "Active", "Started", "Ends in" } -- "Raid ends in 1:23" = open
+CFG.RAID_WINDOW_MINUTES  = 15
+CFG.RAID_LOAD_WAIT       = 4
+CFG.RAID_MAX_START_FAILS = 4
+local RAIDS_INTERRUPT_DAGON = false
+CFG.RAID_SPOTS_PATH       = "DagonHub/raid_spots.json" -- learned raid/boss positions
+CFG.RAID_LEARN_ON_START   = true
+CFG.RAID_DIRECT_SETTLE    = 1.5
+CFG.RAID_STATUS_NAME      = "RaidStatus"  -- ReplicatedStorage folder holding raid state/timers
+CFG.RAID_NOTIFY_REMOTE    = "RaidNotify"  -- server announcement when raids open
+CFG.RAID_LISTEN_REMOTES   = { "RaidNotify", "RaidProgress", "RaidBattleStarted" } -- logged to F9/log
+CFG.RAID_FIGHT_BUTTON     = "Fight"   -- button on the boss panel (never clicks "Leave")
+CFG.RAID_BOSS_REFIGHT_COOLDOWN = 600  -- Auto Fight Boss: don't re-engage a finished boss for this long
+CFG.RAID_NPC_FOLDER       = "NPCs"    -- Workspace.NPCs holds the raid bosses (Yhwach, Beerus, Reid)
+CFG.RAID_BOSS_SEARCH_RADIUS = 3000    -- nearest "Raid ends in" NPC within this range = this world's boss
+CFG.RAID_BOSS_DISTANCE    = 8
+CFG.RAID_FIGHT_CHECK_DELAY = 2
+CFG.RAID_REOPEN_INTERVAL  = 4
+CFG.RAID_BOSS_MISSING_LIMIT = 20
+CFG.RAID_STOP_WHEN_CLEARED = false    -- also stop when 4 "Cleared" labels show (RaidProgress is used anyway)
+CFG.RAID_PHASE_COUNT      = 4
+CFG.RAID_CLEARED_WORDS    = { "Cleared", "Completed", "Defeated" }
+CFG.STREAM_SEARCH_POINTS = {
+}
+local POSITION_HINT_WORDS          = { "SeaBossZone", "SeaBossIsland", "Dagon" }
+CFG.STREAM_GRID_SWEEP            = true
+CFG.STREAM_GRID_MIN              = Vector3.new(-6500, 0, -46500)
+CFG.STREAM_GRID_MAX              = Vector3.new(7500, 0, -32500)
+CFG.STREAM_GRID_STEP             = 1500
+CFG.STREAM_GRID_Y                = 10
+CFG.STREAM_GRID_POINTS_PER_SCAN  = 4
+CFG.STREAM_MAX_REQUESTS_PER_SCAN = 6
+CFG.STREAM_REQUEST_TIMEOUT       = 3
+local Builtin: any = {}
+local function ISLAND_CHECK_FUNCTION(): boolean
+	return Builtin.compassVisible() or Builtin.islandPartExists()
+end
+local function DAGON_CHECK_FUNCTION(): boolean
+	return Builtin.dagonCheck()
+end
+local function RAID_OPEN_CHECK_FUNCTION(): (boolean, string?)
+	return Builtin.raidOpenCheck()
+end
+local function TOGGLE_AUTO_FISH_FUNCTION(state: boolean)
+	Builtin.autoFish(state)
+end
+local function TOGGLE_AUTO_FIGHT_FUNCTION(state: boolean)
+	Builtin.autoFight(state)
+end
+local function RETURN_TO_LOBBY_FUNCTION()
+	Builtin.worldTeleportToLobby()
+end
+local MAIN_LOOP_INTERVAL       = 0.25
+local FISHING_TELEPORT_RADIUS  = 10
+local DAGON_TELEPORT_RADIUS    = 150
+local LOBBY_TELEPORT_RADIUS    = 50
+local TELEPORT_SETTLE_TIME     = 0.3
+local COMPASS_GONE_GRACE       = 3     -- compass must be gone this long before "island despawned"
+local ISLAND_GONE_GRACE        = 0.75  -- SeaBossIsland missing this long = despawned (instant if you're in water)
+local RETRIGGER_COOLDOWN       = 90
+local DAGON_GONE_GRACE         = 1.5   -- boss panel must be gone this long before "Dagon left"
+local REASSERT_INTERVAL        = 2     -- re-check the Auto buttons' On/Off text this often
+local FISH_DURING_DAGON        = false
+local GUI_RESCAN_INTERVAL      = 1     -- seconds between PlayerGui searches when something isn't on screen
+local ZONE_RESCAN_INTERVAL     = 3
+local ISLAND_PROBE_INTERVAL    = 5
+local FISH_CLICK_INTERVAL      = 1     -- only used by the "click with rod" fallback
+local FAST_ATTACK_ON_BY_DEFAULT = true
+local FAST_ATTACK_DEFAULT      = 0.05
+local FAST_ATTACK_MIN          = 0.01
+local FAST_ATTACK_MAX          = 1.00
+local TOGGLE_MENU_KEY          = Enum.KeyCode.RightShift
+CFG.LAG_HIDE_NAMES           = { "Ripple", "Splash", "VFX", "Effect", "Droplet", "Bubble", "Rain",
+	"Ring", "Wave", "Shock", "Circle", "Aura", "Pulse", "Bobber" }
+CFG.LAG_EFFECT_RADIUS        = 30
+CFG.LAG_HIDE_GUIS            = { "BattleGui", "BattleGui2" }
+CFG.CATCH_POPUP_WORDS        = { "You caught" }
+CFG.POPUP_MAX_PARTS          = 25
+CFG.CATCH_EFFECT_RADIUS      = 40
+CFG.REWARD_WHITELIST = {
+	{ "Instant Ticket", "Instant Ticket" },
+	{ "Grade Reroll", "Grade Reroll" },
+	{ "Floor Ticket (250)", "Floor Ticket 250" },
+	{ "Floor Ticket (500)", "Floor Ticket 500" },
+	{ "Floor Ticket (1000)", "Floor Ticket 1000" },
+	{ "Neptune Potion", "Neptune" },
+}
+CFG.REWARD_TAIL_SECONDS      = 3
+CFG.REWARD_SHOW_SECONDS      = 45
+CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
+CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
+local SCRIPT_VERSION = "2.20 (KatHub github)" -- shown in the menu header and the log, to spot old copies
+local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
+local print, warn
+do
+	local env = getfenv() :: any
+	local rawPrint, rawWarn = env.print, env.warn
+	local canLog = type(env.writefile) == "function" and type(env.appendfile) == "function"
+	if canLog then
+		canLog = pcall(function()
+			if type(env.isfolder) == "function" and not env.isfolder("DagonHub") then
+				env.makefolder("DagonHub")
+			end
+			env.writefile(LOG_PATH, ("=== KatHub %s - session %s ===\n"):format(SCRIPT_VERSION, os.date("%Y-%m-%d %H:%M:%S")))
+		end)
+	end
+	local function logLine(prefix: string, ...)
+		if not canLog then return end
+		local args = table.pack(...)
+		local parts = {}
+		for i = 1, args.n do parts[i] = tostring(args[i]) end
+		pcall(env.appendfile, LOG_PATH, os.date("%H:%M:%S") .. " " .. prefix .. table.concat(parts, " ") .. "\n")
+	end
+	print = function(...)
+		rawPrint(...)
+		logLine("", ...)
+	end
+	warn = function(...)
+		rawWarn(...)
+		logLine("WARN ", ...)
+	end
+	if not canLog then
+		rawWarn("[DagonHub] writefile/appendfile not available - logs only go to F9.")
+	end
+end
+local Players          = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local GuiService       = game:GetService("GuiService")
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui   = LocalPlayer:WaitForChild("PlayerGui")
+local GUI_NAME    = "DagonFarmHub"
+local okVim, VirtualInputManager = pcall(function()
+	return game:GetService("VirtualInputManager")
+end)
+if not okVim then VirtualInputManager = nil end
+local execGetConnections = (getfenv() :: any).getconnections
+local State = {
+	alive           = true,
+	reduceLag       = false,
+	farmEnabled     = false,
+	fastAttack      = FAST_ATTACK_ON_BY_DEFAULT,
+	attackDelay     = FAST_ATTACK_DEFAULT,
+	phase           = "Idle", -- Idle | Waiting | Locating | Fishing | Fighting
+	pulsing         = false,
+	islandUp        = false,
+	lastCompassSeen = -math.huge,
+	lastDagonSeen   = -math.huge,
+	islandMissingSince = nil :: number?,
+	awaitCompassReset  = false,
+	leftIslandAt       = -math.huge,
+	lastReassert       = -math.huge,
+	farmStartedAt      = nil :: number?,
+	bestRodChecked     = false,
+	lastProbe          = -math.huge,
+	wasOnIsland        = false,
+	lobbySpot          = nil :: CFrame?,
+	autoFishOn      = nil :: boolean?,
+	autoFightOn     = nil :: boolean?,
+}
+local connections: { RBXScriptConnection } = {}
+local function track(conn: RBXScriptConnection)
+	table.insert(connections, conn)
+	return conn
+end
+local setStatus: (string) -> () = function() end
+local function safeCall(label: string, fn: (...any) -> ...any, ...)
+	local ok, result = pcall(fn, ...)
+	if not ok then
+		warn(("[DagonHub] %s failed: %s"):format(label, tostring(result)))
+		return nil
+	end
+	return result
+end
+local lastWarn: { [string]: number } = {}
+local function warnThrottled(key: string, msg: string)
+	if os.clock() - (lastWarn[key] or -math.huge) > 10 then
+		lastWarn[key] = os.clock()
+		warn("[DagonHub] " .. msg)
+	end
+end
+local function normalize(s: string): string
+	return (string.upper(s):gsub("[^%w]", ""))
+end
+local function getText(obj: Instance): string?
+	if obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox") then
+		local text = (obj :: any).ContentText
+		if text == nil or text == "" then
+			text = (obj :: any).Text
+		end
+		return text
+	end
+	return nil
+end
+local function matchesKey(obj: Instance, key: string): boolean
+	if string.find(string.upper(obj.Name), key, 1, true) then
+		return true
+	end
+	local text = getText(obj)
+	return text ~= nil and text ~= "" and string.find(normalize(text), key, 1, true) ~= nil
+end
+local function isOnScreen(obj: Instance): boolean
+	if not obj:IsDescendantOf(PlayerGui) then return false end
+	if not obj:FindFirstAncestorWhichIsA("ScreenGui") then return false end -- skip billboards
+	local current: Instance? = obj
+	while current and current ~= PlayerGui do
+		if current:IsA("GuiObject") and not current.Visible then return false end
+		if current:IsA("LayerCollector") and not (current :: any).Enabled then return false end
+		current = current.Parent
+	end
+	return true
+end
+local function visibleGuiDescendants(): { Instance }
+	local out = {}
+	for _, sg in PlayerGui:GetChildren() do
+		if sg:IsA("ScreenGui") and sg.Enabled and sg.Name ~= GUI_NAME then
+			local list = sg:GetDescendants()
+			table.move(list, 1, #list, #out + 1, out)
+		end
+	end
+	return out
+end
+local function makeGuiFinder(searchText: string)
+	local key = normalize(searchText)
+	local cached: GuiObject? = nil
+	local lastScan = -math.huge
+	return function(force: boolean?): GuiObject?
+		if cached and cached:IsDescendantOf(PlayerGui) and matchesKey(cached, key) then
+			if isOnScreen(cached) then return cached end
+		else
+			cached = nil
+		end
+		if not force and os.clock() - lastScan < GUI_RESCAN_INTERVAL then
+			return nil
+		end
+		lastScan = os.clock()
+		local own = PlayerGui:FindFirstChild(GUI_NAME)
+		local hiddenMatch: GuiObject? = nil
+		for _, obj in visibleGuiDescendants() do
+			if obj:IsA("GuiObject") and not (own and obj:IsDescendantOf(own)) and matchesKey(obj, key) then
+				if isOnScreen(obj) then
+					cached = obj
+					return obj
+				end
+				hiddenMatch = hiddenMatch or obj
+			end
+		end
+		cached = hiddenMatch
+		return nil
+	end
+end
+local findCompass   = makeGuiFinder(COMPASS_TEXT)
+local findBossPanel = makeGuiFinder(BOSS_PANEL_TEXT)
+local function isAutoToggle(obj: Instance): boolean
+	local text = getText(obj)
+	if not text then return false end
+	local n = normalize(text)
+	return n == "AUTOON" or n == "AUTOOFF" or n == "AUTO"
+end
+local function containsAny(n: string, words: { string }): boolean
+	for _, w in words do
+		if string.find(n, normalize(w), 1, true) then return true end
+	end
+	return false
+end
+local function classifyAuto(obj: Instance): string?
+	if not obj:IsA("GuiObject") then return nil end
+	local center = obj.AbsolutePosition + obj.AbsoluteSize / 2
+	local own = PlayerGui:FindFirstChild(GUI_NAME)
+	local nearestFish, nearestBoss = math.huge, math.huge
+	for _, d in visibleGuiDescendants() do
+		if d ~= obj and d:IsA("GuiObject") and not d:IsDescendantOf(obj)
+			and not (own and d:IsDescendantOf(own)) then
+			local t = getText(d)
+			if t and not isAutoToggle(d) then
+				local n = normalize(t)
+				local fish, boss = containsAny(n, FISH_AUTO_MARKERS), containsAny(n, BOSS_AUTO_MARKERS)
+				if (fish or boss) and isOnScreen(d) then
+					local dist = ((d.AbsolutePosition + d.AbsoluteSize / 2) - center).Magnitude
+					if fish then nearestFish = math.min(nearestFish, dist) end
+					if boss then nearestBoss = math.min(nearestBoss, dist) end
+				end
+			end
+		end
+	end
+	if nearestFish == math.huge and nearestBoss == math.huge then return nil end
+	return nearestFish <= nearestBoss and "fish" or "boss"
+end
+local function makeAutoFinder(kind: string)
+	local cached: GuiObject? = nil
+	local lastScan = -math.huge
+	return function(force: boolean?): GuiObject?
+		if cached and cached:IsDescendantOf(PlayerGui) and isAutoToggle(cached) and isOnScreen(cached) then
+			return cached
+		end
+		cached = nil
+		if not force and os.clock() - lastScan < GUI_RESCAN_INTERVAL then
+			return nil
+		end
+		lastScan = os.clock()
+		local own = PlayerGui:FindFirstChild(GUI_NAME)
+		for _, obj in visibleGuiDescendants() do
+			if obj:IsA("GuiObject") and not (own and obj:IsDescendantOf(own))
+				and isAutoToggle(obj) and isOnScreen(obj)
+				and (if kind == "notfish" then classifyAuto(obj) ~= "fish" else classifyAuto(obj) == kind) then
+				cached = obj
+				return obj
+			end
+		end
+		return nil
+	end
+end
+local findFishAuto = makeAutoFinder("fish")
+local findBossAuto = makeAutoFinder("boss")
+local findRaidAuto = makeAutoFinder("notfish") -- raid boss AUTO: any Auto that isn't the fishing one
+local function findButtonByText(text: string): GuiObject?
+	local key = normalize(text)
+	local own = PlayerGui:FindFirstChild(GUI_NAME)
+	local partial: GuiObject? = nil
+	for _, obj in visibleGuiDescendants() do
+		if obj:IsA("GuiObject") and not (own and obj:IsDescendantOf(own)) then
+			local t = getText(obj)
+			local n = t and normalize(t) or normalize(obj.Name)
+			if (n == key or string.find(n, key, 1, true)) and isOnScreen(obj) then
+				if n == key then return obj end
+				partial = partial or obj
+			end
+		end
+	end
+	return partial
+end
+local function getClickable(obj: GuiObject): GuiObject
+	if obj:IsA("GuiButton") then return obj end
+	local ancestor = obj:FindFirstAncestorWhichIsA("GuiButton")
+	if ancestor then return ancestor end
+	return obj:FindFirstChildWhichIsA("GuiButton", true) or obj
+end
+local function readToggleState(obj: GuiObject): boolean?
+	local clickable = getClickable(obj)
+	local texts = {}
+	for _, o in { obj, clickable } :: { Instance } do
+		local t = getText(o)
+		if t then table.insert(texts, t) end
+	end
+	for _, d in clickable:GetDescendants() do
+		local t = getText(d)
+		if t then table.insert(texts, t) end
+	end
+	for _, t in texts do
+		local u = string.upper(t)
+		if string.find(u, "%f[%a]OFF%f[%A]") then return false end
+		if string.find(u, "%f[%a]ON%f[%A]") then return true end
+	end
+	return nil
+end
+local function clickMethodName(): string
+	if execGetConnections then return "getconnections" end
+	if VirtualInputManager then return "VirtualInputManager" end
+	return "NONE"
+end
+local function clickGui(obj: GuiObject): boolean
+	local target = getClickable(obj)
+	if execGetConnections and target:IsA("GuiButton") then
+		local button = target :: GuiButton
+		for _, signal in { button.MouseButton1Click, button.Activated, button.MouseButton1Down } :: { any } do
+			local ok, conns = pcall(execGetConnections, signal)
+			if ok and conns and #conns > 0 then
+				for _, conn in conns do
+					local fired = pcall(function() conn:Fire() end)
+					if not fired and conn.Function then
+						pcall(conn.Function)
+					end
+				end
+				return true
+			end
+		end
+	end
+	if VirtualInputManager then
+		local pos = target.AbsolutePosition + target.AbsoluteSize / 2
+		local screenGui = target:FindFirstAncestorWhichIsA("ScreenGui")
+		if screenGui and not screenGui.IgnoreGuiInset then
+			pos += (GuiService:GetGuiInset())
+		end
+		local ok = pcall(function()
+			VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 0)
+			VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 0)
+		end)
+		if ok then return true end
+	end
+	warnThrottled("click", "Can't click game buttons in this environment (no getconnections / VirtualInputManager).")
+	return false
+end
+local guiTracked = { fish = false, fight = false }
+local function setGuiToggle(obj: GuiObject, desired: boolean, key: string, blind: boolean?)
+	local current = if blind then nil else readToggleState(obj)
+	if current == nil then
+		current = guiTracked[key]
+	end
+	if current ~= desired then
+		if clickGui(obj) then
+			guiTracked[key] = desired
+		end
+	else
+		guiTracked[key] = desired
+	end
+end
+local function clickAnywhere(obj: GuiObject): boolean
+	if execGetConnections or isOnScreen(obj) then
+		return clickGui(obj)
+	end
+	local restored: { { any } } = {}
+	local current: Instance? = getClickable(obj)
+	while current and current ~= PlayerGui do
+		if current:IsA("GuiObject") and not current.Visible then
+			table.insert(restored, { current, "Visible", false })
+			current.Visible = true
+		elseif current:IsA("LayerCollector") and not (current :: any).Enabled then
+			local layer: any = current
+			table.insert(restored, { current, "Enabled", false })
+			layer.Enabled = true
+		end
+		current = current.Parent
+	end
+	task.wait(0.15)
+	local ok = clickGui(obj)
+	task.wait(0.15)
+	for _, entry in restored do
+		if entry[1].Parent then
+			(entry[1] :: any)[entry[2]] = entry[3]
+		end
+	end
+	return ok
+end
+local function findButtonNear(root: Instance, labelText: string, buttonText: string): GuiObject?
+	local labelKey, buttonKey = normalize(labelText), normalize(buttonText)
+	local own = PlayerGui:FindFirstChild(GUI_NAME)
+	for _, obj in root:GetDescendants() do
+		if obj:IsA("GuiObject") and not (own and obj:IsDescendantOf(own)) then
+			local text = getText(obj)
+			if (text and normalize(text) == labelKey) or normalize(obj.Name) == labelKey then
+				local current: Instance? = obj.Parent
+				local depth = 0
+				while current and current ~= root.Parent and depth < 4 do
+					for _, d in current:GetDescendants() do
+						local t = getText(d)
+						if d:IsA("GuiObject") and ((t and normalize(t) == buttonKey)
+							or (d:IsA("GuiButton") and normalize(d.Name) == buttonKey)) then
+							return d
+						end
+					end
+					current = current.Parent
+					depth += 1
+				end
+			end
+		end
+	end
+	return nil
+end
+local findEquippedRod, anyRodEquipped, collectRods, pickBestRod, describeRod, equipBestRod, equipRod, getRodSummary
+local function buildRods()
+type RodInfo = {
+	name: string,
+	tool: Tool?,
+	label: GuiObject?,
+	container: Instance?,
+	luck: number?,
+	speed: number?,
+	score: number?,
+	equipped: boolean,
+}
+local function looksLikeRodName(s: string): boolean
+	local trimmed = string.match(s, "^%s*(.-)%s*$") or s
+	local upper = string.upper(trimmed)
+	return #trimmed > 3 and #trimmed <= 40
+		and string.match(upper, "ROD$") ~= nil
+		and not string.find(trimmed, "[%.%%:%+]")             -- not a description / stat line
+		and not string.find(upper, "FISHING ROD", 1, true)     -- "Fishing rod. +7 Speed..."
+end
+local function parseRodStats(s: string): (number?, number?)
+	local u = string.upper(s)
+	local luck = tonumber(string.match(u, "(%d+%.?%d*)%%%s*FISHING%s*LUCK"))
+		or tonumber(string.match(u, "(%d+%.?%d*)%%%s*LUCK"))
+	local speed = tonumber(string.match(u, "(%d+%.?%d*)%s*SPEED"))
+	return luck, speed
+end
+local function rodScore(luck: number?, speed: number?): number?
+	if luck == nil and speed == nil then return nil end
+	return (luck or 0) * ROD_LUCK_WEIGHT + (speed or 0) * ROD_SPEED_WEIGHT
+end
+local function priorityIndex(name: string): number
+	local key = normalize(name)
+	for i, n in ROD_PRIORITY do
+		if normalize(n) == key then return i end
+	end
+	return math.huge
+end
+local function ancestorNameHas(obj: Instance, words: { string }): boolean
+	local current: Instance? = obj
+	while current and current ~= PlayerGui do
+		if containsAny(normalize(current.Name), words) then return true end
+		current = current.Parent
+	end
+	return false
+end
+function findEquippedRod(): Tool?
+	local character = LocalPlayer.Character
+	if not character then return nil end
+	for _, child in character:GetChildren() do
+		if child:IsA("Tool") and looksLikeRodName(child.Name) then
+			return child
+		end
+	end
+	return nil
+end
+local findUnequipButton = makeGuiFinder("Unequip")
+function anyRodEquipped(): boolean
+	return findEquippedRod() ~= nil or findFishAuto() ~= nil or findUnequipButton() ~= nil
+end
+local function rodCardFor(label: Instance): Instance
+	local card: Instance = label.Parent or label
+	local current: Instance? = label.Parent
+	for _ = 1, 3 do
+		if not current or current == PlayerGui or current:IsA("ScreenGui") then break end
+		local rodNames = 0
+		for _, d in current:GetDescendants() do
+			local t = getText(d)
+			if t and looksLikeRodName(t) then rodNames += 1 end
+		end
+		if rodNames > 1 then break end
+		card = current
+		current = current.Parent
+	end
+	return card
+end
+local function isOwnedEntry(label: Instance, card: Instance): boolean
+	if ancestorNameHas(label, SHOP_KEYWORDS) then return false end
+	local hasEquip = false
+	for _, d in card:GetDescendants() do
+		local t = getText(d)
+		if t then
+			local n = normalize(t)
+			if n == "BUY" or n == "PURCHASE" or string.find(t, "%$") or string.find(n, "ROBUX", 1, true) then
+				return false
+			end
+			if n == "EQUIP" or n == "UNEQUIP" or n == "EQUIPPED" then hasEquip = true end
+		end
+	end
+	return hasEquip or ancestorNameHas(label, INVENTORY_KEYWORDS)
+end
+local function findTextIn(container: Instance, exact: string): GuiObject?
+	local key = normalize(exact)
+	for _, d in container:GetDescendants() do
+		local t = getText(d)
+		if d:IsA("GuiObject") and t and normalize(t) == key then return d end
+	end
+	return nil
+end
+function collectRods(): { RodInfo }
+	local rods: { RodInfo } = {}
+	local byKey: { [string]: RodInfo } = {}
+	local function add(info: RodInfo)
+		local key = normalize(info.name)
+		local existing = byKey[key]
+		if not existing then
+			byKey[key] = info
+			table.insert(rods, info)
+			return
+		end
+		existing.tool = existing.tool or info.tool
+		existing.label = existing.label or info.label
+		existing.container = existing.container or info.container
+		existing.luck = existing.luck or info.luck
+		existing.speed = existing.speed or info.speed
+		existing.equipped = existing.equipped or info.equipped
+	end
+	local character = LocalPlayer.Character
+	local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+	for _, container in { character, backpack } :: { Instance? } do
+		if container then
+			for _, tool in container:GetChildren() do
+				if tool:IsA("Tool") and looksLikeRodName(tool.Name) then
+					local luck, speed = parseRodStats(tool.ToolTip)
+					for attr, value in tool:GetAttributes() do
+						if type(value) == "number" then
+							local n = normalize(attr)
+							if string.find(n, "LUCK", 1, true) then luck = luck or value end
+							if string.find(n, "SPEED", 1, true) then speed = speed or value end
+						end
+					end
+					add({ name = tool.Name, tool = tool, luck = luck, speed = speed,
+						equipped = container == character })
+				end
+			end
+		end
+	end
+	local own = PlayerGui:FindFirstChild(GUI_NAME)
+	for _, obj in PlayerGui:GetDescendants() do
+		if obj:IsA("GuiObject") and not (own and obj:IsDescendantOf(own)) then
+			local t = getText(obj)
+			if t and looksLikeRodName(t) then
+				local card = rodCardFor(obj)
+				if isOwnedEntry(obj, card) then
+					local luck, speed, equipped = nil, nil, false
+					for _, d in card:GetDescendants() do
+						local dt = getText(d)
+						if dt then
+							local l, s = parseRodStats(dt)
+							luck, speed = luck or l, speed or s
+							local n = normalize(dt)
+							if n == "UNEQUIP" or n == "EQUIPPED" then equipped = true end
+						end
+					end
+					add({
+						name = string.match(t, "^%s*(.-)%s*$") or t,
+						label = obj,
+						container = card,
+						luck = luck,
+						speed = speed,
+						equipped = equipped,
+					})
+				end
+			end
+		end
+	end
+	for _, rod in rods do
+		rod.score = rodScore(rod.luck, rod.speed)
+	end
+	return rods
+end
+function pickBestRod(rods: { RodInfo }): RodInfo?
+	if ROD_NAME ~= "" then
+		for _, rod in rods do
+			if normalize(rod.name) == normalize(ROD_NAME) then return rod end
+		end
+	end
+	local best: RodInfo? = nil
+	for _, rod in rods do
+		if not best then
+			best = rod
+		else
+			local b = best :: RodInfo
+			local better
+			if rod.score and b.score then
+				better = rod.score > b.score or (rod.score == b.score and rod.equipped and not b.equipped)
+			elseif rod.score or b.score then
+				better = rod.score ~= nil
+			else
+				local pr, pb = priorityIndex(rod.name), priorityIndex(b.name)
+				better = pr < pb or (pr == pb and rod.equipped and not b.equipped)
+			end
+			if better then best = rod end
+		end
+	end
+	return best
+end
+function describeRod(rod: RodInfo): string
+	return ("%s (luck %s, speed %s, score %s%s)"):format(rod.name,
+		rod.luck and (rod.luck .. "%") or "?", rod.speed and tostring(rod.speed) or "?",
+		rod.score and tostring(rod.score) or "?", rod.equipped and ", EQUIPPED" or "")
+end
+local function equipRodInfo(rod: RodInfo): boolean
+	if rod.equipped then return true end
+	if rod.tool then
+		local character = LocalPlayer.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if humanoid then
+			print("[DagonHub] Equipping " .. rod.name .. " (Tool)")
+			humanoid:EquipTool(rod.tool)
+			task.wait(0.3)
+			return true
+		end
+		return false
+	end
+	local button = rod.container and findTextIn(rod.container, "Equip") or nil
+	if not button and rod.label then
+		clickAnywhere(rod.label)
+		task.wait(0.5)
+		local root = rod.label:FindFirstAncestorWhichIsA("ScreenGui") or PlayerGui
+		button = findButtonNear(root, rod.name, "Equip")
+	end
+	if button then
+		print("[DagonHub] Equipping " .. rod.name .. " (inventory Equip button)")
+		clickAnywhere(button)
+		task.wait(0.5)
+		return true
+	end
+	warnThrottled("rodequip", "Couldn't find an Equip button for " .. rod.name)
+	return false
+end
+local lastRodAttempt = -math.huge
+function equipBestRod(): boolean
+	if os.clock() - lastRodAttempt < ROD_RETRY_COOLDOWN then
+		return anyRodEquipped()
+	end
+	lastRodAttempt = os.clock()
+	local rods = collectRods()
+	local best = pickBestRod(rods)
+	if not best then
+		print("[DagonHub] No owned rods found in your inventory - keeping the rod you have out.")
+		return anyRodEquipped()
+	end
+	for _, rod in rods do
+		if rod.equipped and (rod == best or (rod.score and best.score and rod.score >= best.score)) then
+			print("[DagonHub] Best owned rod already equipped: " .. describeRod(rod))
+			return true
+		end
+	end
+	print("[DagonHub] Best owned rod: " .. describeRod(best) .. " - equipping")
+	equipRodInfo(best)
+	return anyRodEquipped()
+end
+function equipRod(): boolean
+	if anyRodEquipped() then return true end
+	return equipBestRod()
+end
+function getRodSummary(): (boolean, string)
+	local rods = collectRods()
+	local best = pickBestRod(rods)
+	if not best then
+		return anyRodEquipped(), anyRodEquipped() and "Rod equipped (inventory not loaded)" or "No owned rods found"
+	end
+	return true, ("Best owned rod: %s (%d owned)"):format(best.name, #rods)
+end
+end
+buildRods()
+local function findRemoteIn(container: Instance, keyword: string): Instance?
+	local key = normalize(keyword)
+	for _, d in container:GetDescendants() do
+		if (d:IsA("RemoteEvent") or d:IsA("RemoteFunction")) and string.find(normalize(d.Name), key, 1, true) then
+			return d
+		end
+	end
+	return nil
+end
+local fishClickActive = false
+local lastFishMethod = ""
+local function logFishMethod(method: string)
+	if method ~= lastFishMethod then
+		lastFishMethod = method
+		print("[DagonHub] Auto Fish method: " .. method)
+	end
+end
+Builtin.autoFish = function(state: boolean)
+	if state then
+		if not State.bestRodChecked then
+			State.bestRodChecked = true
+			equipBestRod()
+		else
+			equipRod()
+		end
+	end
+	local button = findFishAuto(true)
+	if state and not button then
+		local deadline = os.clock() + 2
+		repeat
+			task.wait(0.2)
+			button = findFishAuto(true)
+		until button or os.clock() > deadline
+	end
+	if button then
+		logFishMethod("Auto button next to Roll (" .. getClickable(button):GetFullName() .. ")")
+		fishClickActive = false
+		setGuiToggle(button, state, "fish")
+		return
+	end
+	local rod = findEquippedRod()
+	local remote = rod and findRemoteIn(rod, "AutoFish")
+	if remote then
+		logFishMethod("remote inside rod (" .. remote:GetFullName() .. ")")
+		fishClickActive = false
+		if remote:IsA("RemoteEvent") then
+			remote:FireServer(state)
+		else
+			task.spawn((remote :: RemoteFunction).InvokeServer, remote :: RemoteFunction, state)
+		end
+		return
+	end
+	logFishMethod("clicking with the rod every " .. FISH_CLICK_INTERVAL .. "s")
+	fishClickActive = state
+end
+Builtin.autoFight = function(state: boolean)
+	local finder = if State.raidActive then findRaidAuto else findBossAuto
+	local button = finder(State.pulsing)
+	if not button then
+		if state then
+			warnThrottled("fightgui", "Boss panel AUTO button not found on screen.")
+		end
+		return
+	end
+	setGuiToggle(button, state, "fight", State.pulsing)
+end
+Builtin.compassVisible = function(): boolean
+	return findCompass() ~= nil
+end
+State.seaBossActive = false
+State.seaBossSyncAt = -math.huge
+State.dagonFinishedAt = nil :: number?
+do
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local function hook(name: string, fn: (...any) -> ())
+		local remote = remotes and remotes:FindFirstChild(name)
+		if remote and remote:IsA("RemoteEvent") then
+			track(remote.OnClientEvent:Connect(fn))
+		end
+	end
+	local logged: { [string]: number } = {}
+	local function findPosition(v: any, depth: number): Vector3?
+		local kind = typeof(v)
+		if kind == "Vector3" then return v end
+		if kind == "CFrame" then return v.Position end
+		if kind == "Instance" and v:IsA("BasePart") then return v.Position end
+		if type(v) == "table" and depth < 4 then
+			if type(v.x) == "number" and type(v.z) == "number" then
+				return Vector3.new(v.x, v.y or 5, v.z)
+			end
+			for _, x in v do
+				local p = findPosition(x, depth + 1)
+				if p then return p end
+			end
+		end
+		return nil
+	end
+	for _, name in { "SeaBossSync", "SeaBossAlert", "SeaBossNotify", "SeaBossSpawn", "SeaBossIsland" } do
+		hook(name, function(...)
+			logged[name] = (logged[name] or 0) + 1
+			local args = table.pack(...)
+			if logged[name] <= 5 and name ~= "SeaBossAlert" then
+				local parts = {}
+				for i = 1, args.n do
+					local v = args[i]
+					if type(v) == "table" then
+						local inner = {}
+						for k, x in v do
+							if #inner < 15 then table.insert(inner, tostring(k) .. "=" .. tostring(x)) end
+						end
+						parts[i] = "{" .. table.concat(inner, ", ") .. "}"
+					else
+						parts[i] = tostring(v)
+					end
+				end
+				print(("[DagonHub] %s: %s"):format(name, string.sub(table.concat(parts, " | "), 1, 500)))
+			end
+			for i = 1, args.n do
+				local pos = findPosition(args[i], 0)
+				if pos then
+					local old = Builtin.remoteIslandPos
+					Builtin.remoteIslandPos = pos
+					Builtin.remoteIslandPosAt = os.clock()
+					if not old or (old - pos).Magnitude > 50 then
+						print(("[DagonHub] Server says the sea boss is at %d, %d"):format(math.floor(pos.X), math.floor(pos.Z)))
+					end
+					break
+				end
+			end
+		end)
+	end
+	hook("SeaBossSync", function(data)
+		if type(data) == "table" and data.active ~= nil then
+			if (data.active == true) ~= State.seaBossActive then
+				print("[DagonHub] SeaBossSync: Dagon " .. (data.active and "ACTIVE" or "inactive"))
+			end
+			State.seaBossActive = data.active == true
+			State.seaBossSyncAt = os.clock()
+		end
+	end)
+	hook("SeaBossNotify", function(msg)
+		if string.find(string.upper(tostring(msg)), "RAFT") then
+			State.needRaftPark = true
+		end
+	end)
+	hook("SeaBossAlert", function(kind)
+		print("[DagonHub] SeaBossAlert: " .. tostring(kind))
+		if string.lower(tostring(kind)) == "finish" then
+			State.seaBossActive = false
+			State.seaBossSyncAt = os.clock()
+			State.dagonFinishedAt = os.clock()
+			local stamp = State.dagonFinishedAt
+			task.delay(3, function()
+				if State.dagonFinishedAt == stamp and State.farmEnabled and not State.raidActive
+					and State.phase ~= "Returning" and Builtin.leaveIsland then
+					warn("[DagonHub] Main loop didn't react to Dagon finishing (step: "
+						.. tostring(State.masterStep) .. ") - leaving directly")
+					State.dagonFinishedAt = nil
+					Builtin.leaveIsland("Dagon finished")
+				end
+			end)
+		end
+	end)
+end
+Builtin.dagonCheck = function(): boolean
+	if State.seaBossActive and os.clock() - State.seaBossSyncAt < 900 then
+		return true
+	end
+	if findBossPanel() or findBossAuto() then
+		return true
+	end
+	if os.clock() - (Builtin._lastDagonSearch or 0) < 2 then
+		return Builtin._lastDagonResult == true
+	end
+	Builtin._lastDagonSearch = os.clock()
+	local dagon = workspace:FindFirstChild(DAGON_NAME, true)
+	local humanoid = dagon and dagon:FindFirstChildOfClass("Humanoid")
+	Builtin._lastDagonResult = humanoid ~= nil and humanoid.Health > 0
+	return Builtin._lastDagonResult
+end
+local function isDagonSpawned(): boolean
+	return safeCall("DAGON_CHECK_FUNCTION", DAGON_CHECK_FUNCTION) == true
+end
+local function isIslandSignal(): boolean
+	return safeCall("ISLAND_CHECK_FUNCTION", ISLAND_CHECK_FUNCTION) == true
+end
+local function setAutoFish(on: boolean, force: boolean?)
+	if not force and State.autoFishOn == on then return end
+	State.autoFishOn = on
+	safeCall("TOGGLE_AUTO_FISH_FUNCTION", TOGGLE_AUTO_FISH_FUNCTION, on)
+end
+local function setAutoFight(on: boolean, force: boolean?)
+	if not force and State.autoFightOn == on then return end
+	State.autoFightOn = on
+	safeCall("TOGGLE_AUTO_FIGHT_FUNCTION", TOGGLE_AUTO_FIGHT_FUNCTION, on)
+end
+local FOLDER_KEY = normalize(ISLAND_FOLDER_NAME)
+local PART_KEY   = normalize(ISLAND_PART_NAME)
+local zoneCache: Instance? = nil
+local lastZoneScan = -math.huge
+local function findZone(force: boolean?): Instance?
+	if zoneCache and zoneCache:IsDescendantOf(workspace) then
+		return zoneCache
+	end
+	zoneCache = workspace:FindFirstChild(ISLAND_FOLDER_NAME, true)
+	if zoneCache then return zoneCache end
+	if not force and os.clock() - lastZoneScan < ZONE_RESCAN_INTERVAL then
+		return nil
+	end
+	lastZoneScan = os.clock()
+	for i, obj in workspace:GetDescendants() do
+		if normalize(obj.Name) == FOLDER_KEY then
+			zoneCache = obj
+			return obj
+		end
+		if i % 4000 == 0 then task.wait() end
+	end
+	return nil
+end
+local function findIslandPart(zone: Instance): BasePart?
+	local direct = zone:FindFirstChild(ISLAND_PART_NAME, true)
+	if direct and direct:IsA("BasePart") then return direct end
+	for _, d in zone:GetDescendants() do
+		if d:IsA("BasePart") and normalize(d.Name) == PART_KEY then
+			return d
+		end
+	end
+	return nil
+end
+Builtin.islandPartExists = function(): boolean
+	local zone = findZone()
+	return zone ~= nil and findIslandPart(zone) ~= nil
+end
+local function zoneApproxPosition(zone: Instance): Vector3?
+	if zone:IsA("BasePart") then return zone.Position end
+	if zone:IsA("Model") then return zone:GetPivot().Position end
+	local part = zone:FindFirstChildWhichIsA("BasePart", true)
+	if part then return part.Position end
+	local model = zone:FindFirstChildWhichIsA("Model", true)
+	if model then return model:GetPivot().Position end
+	return nil
+end
+local knownIslandPositions: { Vector3 } = table.clone(CFG.STREAM_SEARCH_POINTS)
+local islandFileEnv = getfenv() :: any
+local HttpServiceIsland = game:GetService("HttpService")
+local ISLAND_POSITIONS_PATH = "DagonHub/island_positions.json"
+local ISLAND_LIVE_PATH = "DagonHub/island_live.txt"
+local function canFiles(): boolean
+	return type(islandFileEnv.writefile) == "function" and type(islandFileEnv.readfile) == "function"
+		and type(islandFileEnv.isfile) == "function"
+end
+do
+	if canFiles() then
+		pcall(function()
+			if islandFileEnv.isfile(ISLAND_POSITIONS_PATH) then
+				local list = HttpServiceIsland:JSONDecode(islandFileEnv.readfile(ISLAND_POSITIONS_PATH))
+				for _, t in list do
+					table.insert(knownIslandPositions, Vector3.new(t[1], t[2], t[3]))
+				end
+			end
+		end)
+	end
+end
+local function addKnownPosition(pos: Vector3)
+	for _, p in knownIslandPositions do
+		if (p - pos).Magnitude < 100 then return end
+	end
+	table.insert(knownIslandPositions, pos)
+	print(("[DagonHub] New island position saved: %d, %d, %d"):format(math.floor(pos.X), math.floor(pos.Y), math.floor(pos.Z)))
+	if canFiles() then
+		pcall(function()
+			local list = {}
+			for _, p in knownIslandPositions do
+				table.insert(list, { math.floor(p.X), math.floor(p.Y), math.floor(p.Z) })
+			end
+			islandFileEnv.writefile(ISLAND_POSITIONS_PATH, HttpServiceIsland:JSONEncode(list))
+		end)
+	end
+end
+local lastLiveWrite = -math.huge
+local function shareIslandLive(pos: Vector3?)
+	if not canFiles() then return end
+	if pos and os.clock() - lastLiveWrite < 10 then return end
+	lastLiveWrite = os.clock()
+	local now = workspace:GetServerTimeNow()
+	pcall(islandFileEnv.writefile, ISLAND_LIVE_PATH, pos
+		and ("%d,%d,%d,%d"):format(math.floor(pos.X), math.floor(pos.Y), math.floor(pos.Z), math.floor(now))
+		or ("gone,%d"):format(math.floor(now)))
+end
+local function readIslandLive(): Vector3?
+	if not canFiles() then return nil end
+	local ok, result = pcall(function()
+		if not islandFileEnv.isfile(ISLAND_LIVE_PATH) then return nil end
+		local raw = islandFileEnv.readfile(ISLAND_LIVE_PATH)
+		local x, y, z, t = string.match(raw, "^(%-?%d+),(%-?%d+),(%-?%d+),(%d+)")
+		if not x then return nil end
+		if workspace:GetServerTimeNow() - tonumber(t) > 20 * 60 then return nil end
+		return Vector3.new(tonumber(x), tonumber(y), tonumber(z))
+	end)
+	return ok and result or nil
+end
+Builtin.shareIslandLive = shareIslandLive
+Builtin.readIslandLive = readIslandLive
+local gridPoints: { Vector3 } = {}
+if CFG.STREAM_GRID_SWEEP then
+	for x = CFG.STREAM_GRID_MIN.X, CFG.STREAM_GRID_MAX.X, CFG.STREAM_GRID_STEP do
+		for z = CFG.STREAM_GRID_MIN.Z, CFG.STREAM_GRID_MAX.Z, CFG.STREAM_GRID_STEP do
+			table.insert(gridPoints, Vector3.new(x, CFG.STREAM_GRID_Y, z))
+		end
+	end
+end
+local gridIndex = 0
+local function requestStreamAround(pos: Vector3)
+	local ok, err = pcall(function()
+		LocalPlayer:RequestStreamAroundAsync(pos, CFG.STREAM_REQUEST_TIMEOUT)
+	end)
+	if not ok then
+		warnThrottled("stream", "RequestStreamAroundAsync failed: " .. tostring(err))
+	end
+end
+local function positionFromValue(v: any): Vector3?
+	local kind = typeof(v)
+	if kind == "Vector3" then return v end
+	if kind == "CFrame" then return v.Position end
+	if kind == "Instance" then
+		if v:IsA("BasePart") then return v.Position end
+		if v:IsA("Model") then return v:GetPivot().Position end
+	end
+	return nil
+end
+local function nameHasHint(name: string): boolean
+	local n = normalize(name)
+	for _, word in POSITION_HINT_WORDS do
+		if string.find(n, normalize(word), 1, true) then return true end
+	end
+	return false
+end
+local function findPositionHints(): { Vector3 }
+	local hints = {}
+	local own = PlayerGui:FindFirstChild(GUI_NAME)
+	local function checkAttributes(obj: Instance, nameMatched: boolean)
+		for attrName, value in obj:GetAttributes() do
+			if nameMatched or nameHasHint(attrName) then
+				local pos = positionFromValue(value)
+				if pos then table.insert(hints, pos) end
+			end
+		end
+	end
+	for _, root in { workspace, ReplicatedStorage, LocalPlayer } :: { Instance } do
+		checkAttributes(root, false)
+		for _, child in root:GetChildren() do
+			checkAttributes(child, false)
+		end
+		for i, obj in root:GetDescendants() do
+			if nameHasHint(obj.Name) and not (own and (obj == own or obj:IsDescendantOf(own))) then
+				if obj:IsA("Vector3Value") or obj:IsA("CFrameValue") or obj:IsA("ObjectValue") then
+					local pos = positionFromValue((obj :: any).Value)
+					if pos then table.insert(hints, pos) end
+				elseif obj:IsA("BasePart") or obj:IsA("Model") then
+					table.insert(hints, positionFromValue(obj) :: Vector3)
+				end
+				checkAttributes(obj, true)
+			end
+			if i % 4000 == 0 then task.wait() end
+		end
+	end
+	return hints
+end
+local function streamInIsland()
+	local candidates: { Vector3 } = {}
+	local live = readIslandLive()
+	if live then table.insert(candidates, live) end
+	if Builtin.remoteIslandPos then table.insert(candidates, Builtin.remoteIslandPos) end
+	for _, p in knownIslandPositions do table.insert(candidates, p) end
+	local zone = findZone(true)
+	local approx = zone and zoneApproxPosition(zone)
+	if approx then table.insert(candidates, 1, approx) end
+	for _, p in findPositionHints() do table.insert(candidates, p) end
+	for _ = 1, math.min(CFG.STREAM_GRID_POINTS_PER_SCAN, #gridPoints) do
+		gridIndex = gridIndex % #gridPoints + 1
+		table.insert(candidates, gridPoints[gridIndex])
+	end
+	for i, pos in candidates do
+		if i > CFG.STREAM_MAX_REQUESTS_PER_SCAN or not State.alive or not State.farmEnabled then
+			return
+		end
+		local z = findZone(true)
+		if z and findIslandPart(z) then return end
+		setStatus(("Status: Locating island - loading area %d, %d"):format(math.floor(pos.X), math.floor(pos.Z)))
+		requestStreamAround(pos)
+	end
+end
+local landingCache: CFrame? = nil
+local landingPart: BasePart? = nil
+local function getIslandLandingCFrame(): CFrame?
+	if DAGON_ISLAND_CFRAME then return DAGON_ISLAND_CFRAME end
+	local zone = findZone()
+	local island = zone and findIslandPart(zone)
+	if not island then return nil end
+	if landingCache and landingPart == island and island:IsDescendantOf(workspace) then
+		return landingCache
+	end
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { island }
+	local origin = island.Position + ISLAND_LAND_OFFSET
+	local result = workspace:Raycast(origin + Vector3.new(0, 500, 0), Vector3.new(0, -1000, 0), params)
+	local surface = if result
+		then result.Position
+		else origin + Vector3.new(0, island.Size.Y / 2, 0) -- fallback: top of the part's box
+	landingCache = CFrame.new(surface + Vector3.new(0, ISLAND_LAND_HEIGHT, 0))
+	landingPart = island
+	State.lastLanding = landingCache
+	print(("[DagonHub] Landing on %s at %s"):format(island:GetFullName(), tostring(landingCache.Position)))
+	addKnownPosition(island.Position)
+	shareIslandLive(island.Position)
+	return landingCache
+end
+local function getRoot(): BasePart?
+	local character = LocalPlayer.Character
+	if not character then return nil end
+	local root = character:FindFirstChild("HumanoidRootPart")
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if not root or not humanoid or humanoid.Health <= 0 then
+		return nil
+	end
+	return root :: BasePart
+end
+local function teleportIfFar(root: BasePart, target: CFrame, radius: number): boolean
+	if (root.Position - target.Position).Magnitude <= radius then
+		return false
+	end
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+	root.CFrame = target
+	root.Anchored = false
+	task.wait(TELEPORT_SETTLE_TIME)
+	return true
+end
+local function findWorldsOpenButton(): GuiObject?
+	local current: Instance? = PlayerGui
+	for _, name in WORLDS_OPEN_BUTTON_PATH do
+		current = current and current:FindFirstChild(name)
+	end
+	return current and current:IsA("GuiObject") and current :: GuiObject or nil
+end
+local function findLobbyTeleportButton(): GuiObject?
+	local worldsGui = PlayerGui:FindFirstChild(WORLDS_GUI_NAME)
+	return worldsGui and findButtonNear(worldsGui, LOBBY_WORLD_NAME, WORLD_TELEPORT_BUTTON) or nil
+end
+Builtin.worldTeleportToLobby = function()
+	local button = findLobbyTeleportButton()
+	if not (button and isOnScreen(button)) then
+		local openButton = findWorldsOpenButton()
+		if openButton then
+			print("[DagonHub] World Teleport: opening Worlds menu via " .. openButton:GetFullName())
+			clickAnywhere(openButton)
+			local deadline = os.clock() + WORLDS_MENU_OPEN_DELAY + 2
+			task.wait(WORLDS_MENU_OPEN_DELAY)
+			button = findLobbyTeleportButton()
+			while not (button and isOnScreen(button)) and os.clock() < deadline do
+				task.wait(0.25)
+				button = findLobbyTeleportButton()
+			end
+		else
+			warn("[DagonHub] World Teleport: Worlds button not found at PlayerGui."
+				.. table.concat(WORLDS_OPEN_BUTTON_PATH, "."))
+		end
+	end
+	if not button then
+		warn(("[DagonHub] World Teleport: couldn't find %s > %q > %q. Press Scan Now."):format(
+			WORLDS_GUI_NAME, LOBBY_WORLD_NAME, WORLD_TELEPORT_BUTTON))
+		local root = getRoot()
+		if LOBBY_CFRAME and root then
+			teleportIfFar(root, LOBBY_CFRAME, LOBBY_TELEPORT_RADIUS)
+		end
+		return
+	end
+	print("[DagonHub] World Teleport: clicking " .. getClickable(button):GetFullName())
+	clickAnywhere(button) -- still works if the menu didn't visibly open
+	task.wait(1)
+end
+track(LocalPlayer.CharacterAdded:Connect(function()
+	State.autoFishOn = nil
+	State.autoFightOn = nil
+	State.bestRodChecked = false
+	if State.farmEnabled and State.wasOnIsland then
+		print("[DagonHub] Respawned while farming - will check the island and go back")
+	end
+	if State.farmEnabled then
+		setStatus("Status: Respawned - resuming...")
+	end
+end))
+local runRaids, raidLoop, printRaidScan, raidNames, raidWindowLeft, learnRaidSpots, bossLoop
+local function buildRaids()
+State.raidsEnabled        = false
+State.raidNightmare       = true
+State.raidLogSignals      = false
+State.raidActive          = false
+State.raidStop            = false
+State.raidWindowOpen      = false
+State.raidOpenedAt        = -math.huge
+State.raidsDoneThisWindow = false
+State.raidCurrent         = ""
+State.raidsCompleted      = 0
+State.raidLastSignal      = "none yet"
+State.raidSpotsCount      = 0
+State.autoFightBoss       = false
+local RAID_KEY     = normalize(CFG.RAID_KEYWORD)
+local TELEPORT_KEY = normalize(WORLD_TELEPORT_BUTTON)
+local NOT_OPEN_WORDS = { "Closed", "Opens in", "Open in", "Starts in", "Next raid", "Opening in" }
+local function raidLog(msg: string)
+	if State.raidLogSignals then
+		print("[DagonHub][Raids] " .. msg)
+	end
+end
+local function textSaysOpen(s: string): boolean
+	local n = normalize(s)
+	return string.find(n, RAID_KEY, 1, true) ~= nil
+		and containsAny(n, CFG.RAID_OPEN_WORDS)
+		and not containsAny(n, NOT_OPEN_WORDS)
+end
+local function findExactButton(label: string): GuiObject?
+	local key = normalize(label)
+	local own = PlayerGui:FindFirstChild(GUI_NAME)
+	for _, obj in visibleGuiDescendants() do
+		if obj:IsA("GuiObject") and not (own and obj:IsDescendantOf(own)) then
+			local t = getText(obj)
+			if t and normalize(t) == key and isOnScreen(obj) then
+				return obj
+			end
+		end
+	end
+	return nil
+end
+local function findVisibleText(phrases: { string }): string?
+	local own = PlayerGui:FindFirstChild(GUI_NAME)
+	for _, obj in visibleGuiDescendants() do
+		if obj:IsA("GuiObject") and not (own and obj:IsDescendantOf(own)) then
+			local t = getText(obj)
+			if t and t ~= "" and containsAny(normalize(t), phrases) and isOnScreen(obj) then
+				return t
+			end
+		end
+	end
+	return nil
+end
+type RaidWorld = { name: string, button: GuiObject, card: Instance, cardText: string }
+local function countTeleports(container: Instance): number
+	local seen: { [Instance]: boolean } = {}
+	local c = 0
+	for _, d in container:GetDescendants() do
+		local t = getText(d)
+		if d:IsA("GuiObject") and t and normalize(t) == TELEPORT_KEY then
+			local button = getClickable(d)
+			if not seen[button] then
+				seen[button] = true
+				c += 1
+			end
+		end
+	end
+	return c
+end
+local function worldCardFor(teleportLabel: Instance, root: Instance): Instance
+	local card: Instance = teleportLabel.Parent or teleportLabel
+	local current: Instance? = teleportLabel.Parent
+	while current and current ~= root do
+		if countTeleports(current) > 1 then break end
+		card = current
+		current = current.Parent
+	end
+	return card
+end
+local function cardTitle(card: Instance, teleportLabel: GuiObject): string
+	local skip = getClickable(teleportLabel)
+	local best, bestSize = nil, -1
+	for _, d in card:GetDescendants() do
+		local t = getText(d)
+		if t and d:IsA("GuiObject") and d ~= skip and not d:IsDescendantOf(skip) then
+			local n = normalize(t)
+			if n ~= "" and n ~= TELEPORT_KEY then
+				local size = math.max(d.AbsoluteSize.Y, (d :: any).TextSize or 0)
+				if size > bestSize then
+					best, bestSize = t, size
+				end
+			end
+		end
+	end
+	return best or card.Name
+end
+local function findRaidWorlds(): { RaidWorld }
+	local worldsGui = PlayerGui:FindFirstChild(WORLDS_GUI_NAME)
+	if not worldsGui then return {} end
+	local raids: { RaidWorld } = {}
+	local seenButtons: { [Instance]: boolean } = {}
+	for _, d in worldsGui:GetDescendants() do
+		local t = getText(d)
+		if d:IsA("GuiObject") and t and normalize(t) == TELEPORT_KEY and not seenButtons[getClickable(d)] then
+			seenButtons[getClickable(d)] = true
+			local card = worldCardFor(d, worldsGui)
+			local texts = { card.Name }
+			for _, x in card:GetDescendants() do
+				local xt = getText(x)
+				if xt and xt ~= "" then table.insert(texts, xt) end
+			end
+			local all = table.concat(texts, " | ")
+			if string.find(normalize(all), RAID_KEY, 1, true) then
+				table.insert(raids, { name = cardTitle(card, d), button = d, card = card, cardText = all })
+			end
+		end
+	end
+	return raids
+end
+function raidNames(): string
+	local names = {}
+	for _, r in findRaidWorlds() do table.insert(names, r.name) end
+	return #names > 0 and table.concat(names, ", ") or "none found"
+end
+local raidInstances: { Instance } = {}
+local raidInstancesAt = -math.huge
+local function refreshRaidInstances()
+	if os.clock() - raidInstancesAt < 10 then return end
+	raidInstancesAt = os.clock()
+	table.clear(raidInstances)
+	for _, root in { workspace, ReplicatedStorage } :: { Instance } do
+		for i, d in root:GetDescendants() do
+			local t = getText(d)
+			if string.find(normalize(d.Name), RAID_KEY, 1, true)
+				or (t and string.find(normalize(t), RAID_KEY, 1, true)) then
+				table.insert(raidInstances, d)
+			end
+			if i % 4000 == 0 then task.wait() end
+		end
+	end
+end
+local function serialize(v: any, depth: number?): string
+	depth = depth or 0
+	if type(v) == "table" then
+		if (depth :: number) > 3 then return "{...}" end
+		local parts = {}
+		for k, x in v do
+			table.insert(parts, tostring(k) .. "=" .. serialize(x, (depth :: number) + 1))
+			if #parts > 25 then table.insert(parts, "...") break end
+		end
+		return "{" .. table.concat(parts, ", ") .. "}"
+	elseif typeof(v) == "Instance" then
+		return v:GetFullName()
+	end
+	return tostring(v)
+end
+local function getRaidStatusFolder(): Instance?
+	return ReplicatedStorage:FindFirstChild(CFG.RAID_STATUS_NAME)
+end
+local function raidStatusEntries(): { { any } }
+	local entries = {}
+	local folder = getRaidStatusFolder()
+	if not folder then return entries end
+	local function add(inst: Instance)
+		if inst:IsA("ValueBase") then
+			table.insert(entries, { inst:GetFullName(), inst.Name, (inst :: any).Value, inst })
+		end
+		for attr, value in inst:GetAttributes() do
+			table.insert(entries, { inst:GetFullName() .. "@" .. attr, attr, value, inst })
+		end
+	end
+	add(folder)
+	for _, d in folder:GetDescendants() do add(d) end
+	return entries
+end
+local function secondsFromNumber(n: number): number?
+	if n > 1e9 then
+		local left = n - workspace:GetServerTimeNow()
+		if left > 0 and left < 6 * 3600 then return left end
+		return nil
+	end
+	if n > 0 and n < 6 * 3600 then return n end
+	return nil
+end
+local function readRaidStatus(): (boolean?, string?, number?, string)
+	local isOpen: boolean? = nil
+	local kind, secs, desc = nil, nil, ""
+	local changesAt: number? = nil
+	for _, e in raidStatusEntries() do
+		local path, name, value = e[1], normalize(e[2]), e[3]
+		local parentName = e[4].Parent and normalize(e[4].Name) or ""
+		if type(value) == "boolean" and containsAny(name, { "Open", "Active", "Started", "Running" }) then
+			isOpen = isOpen or value
+			if value then desc = path .. "=true" end
+		elseif type(value) == "string" and containsAny(normalize(value), { "Open", "Active" })
+			and not containsAny(normalize(value), { "Closed", "Opens in" }) then
+			isOpen = true
+			desc = path .. "=" .. value
+		elseif type(value) == "number" and name == "CHANGESAT" then
+			changesAt = value
+		elseif type(value) == "number" and not kind then
+			local s = secondsFromNumber(value)
+			if s then
+				if containsAny(name, { "End", "Close", "Left", "Remain", "Expire" }) then
+					kind, secs, desc = "ends", s, path .. "=" .. tostring(value)
+				elseif containsAny(name, { "Open", "Start", "Next", "Spawn" })
+					or containsAny(parentName, { "Next" }) then
+					kind, secs, desc = "opens", s, path .. "=" .. tostring(value)
+				end
+			end
+		end
+	end
+	if changesAt then
+		local left = changesAt - workspace:GetServerTimeNow()
+		if left > 0 then
+			kind = if isOpen then "ends" else "opens"
+			secs = left
+			desc = ("RaidStatus ChangesAt (%s in %ds)"):format(kind, math.floor(left))
+		end
+	end
+	if kind == "ends" and isOpen == nil then isOpen = true end
+	return isOpen, kind, secs, desc
+end
+State.raidNotifyOpenAt = -math.huge
+State.raidProgress = nil :: any
+State.raidProgressAt = -math.huge
+State.raidNotifyText = ""
+do
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	for _, remoteName in CFG.RAID_LISTEN_REMOTES do
+		local remote = remotes and remotes:FindFirstChild(remoteName)
+		if remote and remote:IsA("RemoteEvent") then
+			track(remote.OnClientEvent:Connect(function(...)
+				local args = table.pack(...)
+				local parts = {}
+				for i = 1, args.n do parts[i] = serialize(args[i]) end
+				local text = table.concat(parts, " | ")
+				print(("[DagonHub][Raids] %s fired: %s"):format(remoteName, text))
+				if remoteName == "RaidProgress" and type(args[1]) == "table" then
+					State.raidProgress = args[1]
+					State.raidProgressAt = os.clock()
+				end
+				if remoteName == CFG.RAID_NOTIFY_REMOTE then
+					State.raidNotifyText = text
+					local n = normalize(text)
+					if containsAny(n, { "Open", "Start", "Spawn", "Begin" }) and not containsAny(n, { "Close", "Ended", "Over" }) then
+						State.raidNotifyOpenAt = os.clock()
+					end
+				end
+			end))
+		end
+	end
+end
+do
+	local folder = getRaidStatusFolder()
+	if folder then
+		local function watch(inst: Instance)
+			track(inst.AttributeChanged:Connect(function(attr)
+				raidLog(("STATUS %s@%s = %s"):format(inst:GetFullName(), attr, serialize(inst:GetAttribute(attr))))
+			end))
+			if inst:IsA("ValueBase") then
+				track((inst :: any).Changed:Connect(function(v)
+					raidLog(("STATUS %s = %s"):format(inst:GetFullName(), serialize(v)))
+				end))
+			end
+		end
+		watch(folder)
+		for _, d in folder:GetDescendants() do watch(d) end
+		track(folder.DescendantAdded:Connect(function(d)
+			raidLog(("STATUS ADDED %s [%s] %s"):format(d:GetFullName(), d.ClassName,
+				d:IsA("ValueBase") and serialize((d :: any).Value) or ""))
+			watch(d)
+		end))
+		track(folder.DescendantRemoving:Connect(function(d)
+			raidLog(("STATUS REMOVED %s"):format(d:GetFullName()))
+		end))
+	else
+		warn("[DagonHub] ReplicatedStorage." .. CFG.RAID_STATUS_NAME .. " not found")
+	end
+end
+Builtin.raidOpenCheck = function(): (boolean, string)
+	local statusOpen, _, _, statusDesc = readRaidStatus()
+	if statusOpen then
+		return true, "RaidStatus " .. statusDesc
+	end
+	if os.clock() - State.raidNotifyOpenAt < CFG.RAID_WINDOW_MINUTES * 60 then
+		return true, "RaidNotify: " .. State.raidNotifyText
+	end
+	refreshRaidInstances()
+	for _, root in { workspace, ReplicatedStorage } :: { Instance } do
+		for attr, value in root:GetAttributes() do
+			local n = normalize(attr)
+			if value == true and string.find(n, RAID_KEY, 1, true) and containsAny(n, CFG.RAID_OPEN_WORDS) then
+				return true, "attribute " .. root.Name .. "." .. attr
+			end
+		end
+	end
+	for _, inst in raidInstances do
+		if inst.Parent then
+			local n = normalize(inst.Name)
+			if inst:IsA("BoolValue") and inst.Value and containsAny(n, CFG.RAID_OPEN_WORDS) then
+				return true, "BoolValue " .. inst:GetFullName()
+			end
+			for attr, value in inst:GetAttributes() do
+				if value == true and containsAny(normalize(attr), CFG.RAID_OPEN_WORDS) then
+					return true, "attribute " .. inst:GetFullName() .. "." .. attr
+				end
+			end
+			local t = getText(inst)
+			if t and textSaysOpen(t) then
+				return true, ("text %q at %s"):format(t, inst:GetFullName())
+			end
+		end
+	end
+	local own = PlayerGui:FindFirstChild(GUI_NAME)
+	for _, obj in visibleGuiDescendants() do
+		if obj:IsA("GuiObject") and not (own and obj:IsDescendantOf(own)) then
+			local t = getText(obj)
+			if t and textSaysOpen(t) and isOnScreen(obj) and not obj:FindFirstAncestor("TeleportTransitionGui") then
+				return true, ("screen text %q"):format(t)
+			end
+		end
+	end
+	for _, r in findRaidWorlds() do
+		if textSaysOpen(r.cardText) then
+			return true, "WorldsGui card " .. r.name
+		end
+	end
+	return false, ""
+end
+local function describeValue(inst: Instance): string
+	local ok, v = pcall(function() return (inst :: any).Value end)
+	return ok and tostring(v) or ""
+end
+local function watchRaidInstance(inst: Instance)
+	track(inst.AttributeChanged:Connect(function(attr)
+		raidLog(("ATTRIBUTE %s.%s = %s"):format(inst:GetFullName(), attr, tostring(inst:GetAttribute(attr))))
+	end))
+	if inst:IsA("ValueBase") then
+		track((inst :: any).Changed:Connect(function(v)
+			raidLog(("VALUE %s = %s"):format(inst:GetFullName(), tostring(v)))
+		end))
+	end
+end
+local function isRaidNamed(inst: Instance): boolean
+	return string.find(normalize(inst.Name), RAID_KEY, 1, true) ~= nil
+end
+for _, root in { workspace, ReplicatedStorage } :: { Instance } do
+	track(root.AttributeChanged:Connect(function(attr)
+		if string.find(normalize(attr), RAID_KEY, 1, true) then
+			raidLog(("ATTRIBUTE %s.%s = %s"):format(root.Name, attr, tostring(root:GetAttribute(attr))))
+		end
+	end))
+	track(root.DescendantAdded:Connect(function(inst)
+		if isRaidNamed(inst) then
+			raidLog(("ADDED %s [%s] %s"):format(inst:GetFullName(), inst.ClassName, describeValue(inst)))
+			watchRaidInstance(inst)
+		end
+	end))
+	track(root.DescendantRemoving:Connect(function(inst)
+		if isRaidNamed(inst) then
+			raidLog(("REMOVED %s [%s]"):format(inst:GetFullName(), inst.ClassName))
+		end
+	end))
+	task.spawn(function()
+		for i, inst in root:GetDescendants() do
+			if isRaidNamed(inst) then watchRaidInstance(inst) end
+			if i % 4000 == 0 then task.wait() end
+		end
+	end)
+end
+local seenRaidTexts: { [Instance]: string } = {}
+task.spawn(function()
+	while State.alive do
+		if State.raidLogSignals then
+			local own = PlayerGui:FindFirstChild(GUI_NAME)
+			for _, root in { PlayerGui, workspace } :: { Instance } do
+				for i, obj in root:GetDescendants() do
+					if obj:IsA("GuiObject") and not (own and obj:IsDescendantOf(own)) then
+						local t = getText(obj)
+						if t and string.find(normalize(t), RAID_KEY, 1, true) then
+							local shape = string.gsub(normalize(t), "%d", "")
+							if seenRaidTexts[obj] ~= shape then
+								if seenRaidTexts[obj] ~= nil or isOnScreen(obj) or root == workspace then
+									raidLog(("TEXT %q at %s"):format(t, obj:GetFullName()))
+								end
+								seenRaidTexts[obj] = shape
+							end
+						end
+					end
+					if i % 4000 == 0 then task.wait() end
+				end
+			end
+		end
+		task.wait(5)
+	end
+end)
+local ENDS_WORDS  = { "Ends in", "Closes in", "Time left", "Remaining", "Ending in" }
+local OPENS_WORDS = { "Opens in", "Open in", "Starts in", "Next raid", "Opening in", "Spawns in" }
+local function parseClock(s: string): number?
+	local h, m, sec = string.match(s, "(%d+):(%d%d):(%d%d)")
+	if h then return tonumber(h) * 3600 + tonumber(m) * 60 + tonumber(sec) end
+	local m2, s2 = string.match(s, "(%d+):(%d%d)")
+	if m2 then return tonumber(m2) * 60 + tonumber(s2) end
+	local u = string.lower(s)
+	local hh = tonumber(string.match(u, "(%d+)%s*h"))
+	local mm = tonumber(string.match(u, "(%d+)%s*m"))
+	local ss = tonumber(string.match(u, "(%d+)%s*s"))
+	if hh or mm or ss then
+		return (hh or 0) * 3600 + (mm or 0) * 60 + (ss or 0)
+	end
+	return nil
+end
+local function readRaidTimer(): (string?, number?, string?, string?)
+	local _, statusKind, statusSecs, statusDesc = readRaidStatus()
+	if statusKind then
+		return statusKind, statusSecs, statusDesc, "ReplicatedStorage." .. CFG.RAID_STATUS_NAME
+	end
+	refreshRaidInstances()
+	local candidates: { Instance } = {}
+	for _, inst in raidInstances do table.insert(candidates, inst) end
+	local own = PlayerGui:FindFirstChild(GUI_NAME)
+	for _, obj in visibleGuiDescendants() do
+		if obj:IsA("GuiObject") and not (own and obj:IsDescendantOf(own))
+			and not obj:FindFirstAncestor("TeleportTransitionGui") then
+			local t = getText(obj)
+			if t and string.find(normalize(t), RAID_KEY, 1, true) then
+				table.insert(candidates, obj)
+			end
+		end
+	end
+	for _, inst in candidates do
+		local t = inst.Parent and getText(inst)
+		if t then
+			local n = normalize(t)
+			if string.find(n, RAID_KEY, 1, true) then
+				local secs = parseClock(t)
+				if secs then
+					if containsAny(n, ENDS_WORDS) then
+						return "ends", secs, t, inst:GetFullName()
+					elseif containsAny(n, OPENS_WORDS) then
+						return "opens", secs, t, inst:GetFullName()
+					end
+				end
+			end
+		end
+	end
+	return nil, nil, nil, nil
+end
+State.raidTimerKind    = nil :: string?
+State.raidTimerSeconds = 0
+State.raidTimerReadAt  = -math.huge
+State.raidTimerText    = ""
+State.raidTimerSource  = ""
+local function updateRaidTimer()
+	local kind, secs, t, source = readRaidTimer()
+	if kind then
+		if source ~= State.raidTimerSource then
+			raidLog(("Timer found: %q at %s"):format(tostring(t), tostring(source)))
+		end
+		State.raidTimerKind = kind
+		State.raidTimerSeconds = secs :: number
+		State.raidTimerReadAt = os.clock()
+		State.raidTimerText = t :: string
+		State.raidTimerSource = source :: string
+	end
+end
+local function timerSecondsLeft(kind: string): number?
+	if State.raidTimerKind ~= kind then return nil end
+	local age = os.clock() - State.raidTimerReadAt
+	if age > 60 then return nil end
+	return math.max(0, State.raidTimerSeconds - age)
+end
+Builtin.raidTimer = function(): (string?, number?, string)
+	local ends = timerSecondsLeft("ends")
+	if ends then return "ends", ends, State.raidTimerText end
+	local opens = timerSecondsLeft("opens")
+	if opens then return "opens", opens, State.raidTimerText end
+	return nil, nil, State.raidTimerText
+end
+function raidWindowLeft(): number
+	local ends = timerSecondsLeft("ends")
+	if ends then return ends end -- the game's own "Raid ends in" countdown
+	return CFG.RAID_WINDOW_MINUTES * 60 - (os.clock() - State.raidOpenedAt)
+end
+local function teleportToRaid(raid: RaidWorld): RaidWorld
+	if not isOnScreen(raid.button) and not execGetConnections then
+		local openButton = findWorldsOpenButton()
+		if openButton then
+			clickAnywhere(openButton)
+			task.wait(WORLDS_MENU_OPEN_DELAY)
+		end
+	end
+	for _, fresh in findRaidWorlds() do
+		if fresh.name == raid.name then raid = fresh break end
+	end
+	local root = getRoot()
+	local before = root and root.Position
+	raidLog("Teleporting to " .. raid.name .. " via " .. getClickable(raid.button):GetFullName())
+	clickAnywhere(raid.button)
+	task.wait(CFG.RAID_LOAD_WAIT)
+	local after = getRoot()
+	if before and after and (after.Position - before).Magnitude < 30 then
+		warn("[DagonHub] Teleport to " .. raid.name .. " didn't seem to move us - trying to fight anyway")
+	end
+	return raid
+end
+local function raidBossActive(): boolean
+	return findRaidAuto() ~= nil or findBossPanel() ~= nil
+end
+local HttpService = game:GetService("HttpService")
+local fileEnv = getfenv() :: any
+local raidSpots: { [string]: any } = {}
+local function cfToList(cf: CFrame): { number }
+	return { cf:GetComponents() }
+end
+local function listToCf(t: any): CFrame?
+	if type(t) == "table" and #t == 12 then
+		return CFrame.new(table.unpack(t))
+	end
+	return nil
+end
+local function countSpots()
+	local n = 0
+	for _ in raidSpots do n += 1 end
+	State.raidSpotsCount = n
+end
+local function saveRaidSpots()
+	countSpots()
+	if type(fileEnv.writefile) ~= "function" then return end
+	pcall(function()
+		fileEnv.writefile(CFG.RAID_SPOTS_PATH, HttpService:JSONEncode(raidSpots))
+	end)
+end
+do
+	if type(fileEnv.readfile) == "function" and type(fileEnv.isfile) == "function" then
+		pcall(function()
+			if fileEnv.isfile(CFG.RAID_SPOTS_PATH) then
+				local data = HttpService:JSONDecode(fileEnv.readfile(CFG.RAID_SPOTS_PATH))
+				if type(data) == "table" then raidSpots = data end
+			end
+		end)
+	end
+	countSpots()
+end
+local function getSpot(name: string): any
+	return raidSpots[normalize(name)]
+end
+local function recordSpot(name: string, bossPart: BasePart?)
+	local root = getRoot()
+	local entry = getSpot(name) or { name = name }
+	if root then entry.arrival = cfToList(root.CFrame) end
+	if bossPart then
+		entry.boss = cfToList(bossPart.CFrame)
+		local model = bossPart:FindFirstAncestorWhichIsA("Model")
+		if model and model ~= workspace then entry.bossNpc = model.Name end
+	end
+	raidSpots[normalize(name)] = entry
+	saveRaidSpots()
+	raidLog(("Saved spot for %s: arrival %s, boss %s"):format(name,
+		root and tostring(root.Position) or "?", bossPart and tostring(bossPart.Position) or "not seen"))
+end
+local function rememberBoss(name: string, bossPart: BasePart)
+	local entry = getSpot(name)
+	local saved = entry and listToCf(entry.boss)
+	if not saved or (saved.Position - bossPart.Position).Magnitude > 5 then
+		recordSpot(name, bossPart)
+	end
+end
+local function savedBossCFrame(name: string): CFrame?
+	local entry = getSpot(name)
+	return entry and listToCf(entry.boss) or nil
+end
+local function frontOf(cf: CFrame): CFrame
+	local pos = cf.Position + cf.LookVector * CFG.RAID_BOSS_DISTANCE
+	return CFrame.lookAt(pos, Vector3.new(cf.Position.X, pos.Y, cf.Position.Z))
+end
+local function goToRaid(raid: any): any
+	if not raid.button then
+		for _, fresh in findRaidWorlds() do
+			if normalize(fresh.name) == normalize(raid.name) then raid = fresh break end
+		end
+	end
+	if not raid.button then
+		local openButton = findWorldsOpenButton()
+		if openButton then
+			clickAnywhere(openButton)
+			task.wait(WORLDS_MENU_OPEN_DELAY)
+			for _, fresh in findRaidWorlds() do
+				if normalize(fresh.name) == normalize(raid.name) then raid = fresh break end
+			end
+		end
+	end
+	if raid.button then
+		local fresh = teleportToRaid(raid)
+		local entry = getSpot(fresh.name)
+		if not (entry and entry.arrival) then recordSpot(fresh.name, nil) end
+		return fresh
+	end
+	warn("[DagonHub] No Enter button for " .. tostring(raid.name) .. " in WorldsGui")
+	return raid
+end
+local execFirePrompt = (getfenv() :: any).fireproximityprompt
+local execFireClick  = (getfenv() :: any).fireclickdetector
+local function raidBossName(raidName: string): string
+	return (string.gsub(raidName, "%s*[Rr][Aa][Ii][Dd]%s*$", ""))
+end
+local function partOf(inst: Instance?): BasePart?
+	if not inst then return nil end
+	if inst:IsA("BasePart") then return inst end
+	if inst:IsA("Model") then
+		return inst.PrimaryPart
+			or inst:FindFirstChild("HumanoidRootPart") :: BasePart?
+			or inst:FindFirstChildWhichIsA("BasePart", true)
+	end
+	return nil
+end
+local function hasRaidSign(model: Instance): boolean
+	for _, d in model:GetDescendants() do
+		if d:IsA("TextLabel") then
+			local n = normalize(d.Text)
+			if string.find(n, "RAIDENDSIN", 1, true) or n == "RAIDBOSS" then
+				return true
+			end
+		end
+	end
+	return false
+end
+local function bossRoot(model: Instance): BasePart?
+	local hrp = model:FindFirstChild("HumanoidRootPart")
+	if hrp and hrp:IsA("BasePart") then return hrp end
+	return partOf(model)
+end
+local function findRaidBoss(raidName: string): (BasePart?, Instance?)
+	local npcs = workspace:FindFirstChild(CFG.RAID_NPC_FOLDER)
+	local entry = raidName ~= "" and getSpot(raidName) or nil
+	if entry and entry.bossNpc then
+		local m = (npcs and npcs:FindFirstChild(entry.bossNpc)) or workspace:FindFirstChild(entry.bossNpc, true)
+		local p = m and bossRoot(m)
+		if p then return p, m end
+	end
+	local key = raidName ~= "" and normalize(raidBossName(raidName)) or nil
+	local root = getRoot()
+	local best: BasePart?, bestModel: Instance?, bestDist = nil, nil, math.huge
+	local pool = if npcs then npcs:GetChildren() else workspace:GetDescendants()
+	for i, m in pool do
+		if m:IsA("Model") and m:FindFirstChildOfClass("Humanoid") then
+			if key and normalize(m.Name) == key then
+				local p = bossRoot(m)
+				if p then return p, m end
+			end
+			if hasRaidSign(m) then
+				local p = bossRoot(m)
+				if p then
+					local d = root and (p.Position - root.Position).Magnitude or 0
+					if d < bestDist then
+						best, bestModel, bestDist = p, m, d
+					end
+				end
+			end
+		end
+		if i % 2000 == 0 then task.wait() end
+	end
+	if best and bestDist <= CFG.RAID_BOSS_SEARCH_RADIUS then
+		return best, bestModel
+	end
+	return nil, nil
+end
+local function teleportInFrontOf(bossPart: BasePart)
+	local root = getRoot()
+	if not root then return end
+	teleportIfFar(root, frontOf(bossPart.CFrame), CFG.RAID_BOSS_DISTANCE)
+end
+local function openBossPanel(bossPart: BasePart, bossModel: Instance?): boolean
+	if findExactButton(CFG.RAID_FIGHT_BUTTON) then return true end
+	local prompt: ProximityPrompt? = nil
+	local clicker: ClickDetector? = nil
+	local searchIn: { Instance } = {}
+	if bossModel then table.insert(searchIn, bossModel) end
+	local params = OverlapParams.new()
+	for _, part in workspace:GetPartBoundsInRadius(bossPart.Position, 30, params) do
+		table.insert(searchIn, part)
+	end
+	for _, container in searchIn do
+		prompt = prompt or container:FindFirstChildWhichIsA("ProximityPrompt", true)
+		clicker = clicker or container:FindFirstChildWhichIsA("ClickDetector", true)
+		if prompt and clicker then break end
+	end
+	if prompt then
+		raidLog("Opening boss panel via ProximityPrompt " .. prompt:GetFullName())
+		local fired = false
+		if execFirePrompt then
+			fired = pcall(execFirePrompt, prompt)
+		end
+		if not fired then
+			pcall(function()
+				prompt:InputHoldBegin()
+				task.wait(prompt.HoldDuration + 0.1)
+				prompt:InputHoldEnd()
+			end)
+		end
+	elseif clicker and execFireClick then
+		raidLog("Opening boss panel via ClickDetector " .. clicker:GetFullName())
+		pcall(execFireClick, clicker)
+	end
+	local deadline = os.clock() + 3
+	while os.clock() < deadline do
+		if findExactButton(CFG.RAID_FIGHT_BUTTON) then return true end
+		task.wait(0.2)
+	end
+	return false
+end
+local function raidPhasesCleared(): boolean
+	if not CFG.RAID_STOP_WHEN_CLEARED then return false end
+	local own = PlayerGui:FindFirstChild(GUI_NAME)
+	local count = 0
+	for _, obj in visibleGuiDescendants() do
+		if obj:IsA("GuiObject") and not (own and obj:IsDescendantOf(own)) then
+			local t = getText(obj)
+			if t and containsAny(normalize(t), CFG.RAID_CLEARED_WORDS) and isOnScreen(obj) then
+				count += 1
+			end
+		end
+	end
+	return count >= CFG.RAID_PHASE_COUNT
+end
+local function fightRaid(raid: RaidWorld, forced: boolean): string
+	local bossName = raidBossName(raid.name)
+	local failedClicks = 0
+	local bossMissingSince: number? = nil
+	local lastReopen = -math.huge
+	local fights = 0
+	State.phase = "RaidStarting"
+	while State.alive and not State.raidStop do
+		if not forced and raidWindowLeft() <= 0 then
+			return "raid window ended"
+		end
+		local done = findVisibleText(CFG.RAID_DONE_TEXTS)
+		if done then
+			return ("game says %q"):format(done)
+		end
+		local prog = State.raidProgress
+		if prog and os.clock() - State.raidProgressAt < 900 then
+			local id = normalize(tostring(prog.raidId or ""))
+			local entry = getSpot(raid.name)
+			local mine = raid.name == "" or id == ""
+				or string.find(normalize(raid.name), id, 1, true) ~= nil
+				or (entry and entry.bossNpc and normalize(entry.bossNpc) == id)
+			if mine then
+				if prog.completed == true then
+					return "raid completed (all phases cleared)"
+				end
+				if type(prog.lockReasons) == "table" and next(prog.lockReasons) ~= nil then
+					return "locked: " .. serialize(prog.lockReasons)
+				end
+				if prog.isOpen == false then
+					return "raid closed"
+				end
+			end
+		end
+		local fightButton = findExactButton(CFG.RAID_FIGHT_BUTTON)
+		if fightButton then
+			if raidPhasesCleared() then
+				return "all phases cleared"
+			end
+			if State.raidNightmare then
+				local difficulty = findExactButton(CFG.RAID_DIFFICULTY)
+				if difficulty then
+					clickGui(difficulty)
+					task.wait(0.25)
+				end
+			end
+			clickGui(fightButton)
+			fights += 1
+			setStatus(("Raid: %s - Fight #%d%s"):format(bossName, fights, State.raidNightmare and " (Nightmare)" or ""))
+			task.wait(CFG.RAID_FIGHT_CHECK_DELAY)
+			if findExactButton(CFG.RAID_FIGHT_BUTTON) then
+				failedClicks += 1
+				raidLog(("%s: Fight didn't start (%d/%d)"):format(bossName, failedClicks, CFG.RAID_MAX_START_FAILS))
+				if failedClicks >= CFG.RAID_MAX_START_FAILS then
+					return "can't fight any more (Fight does nothing)"
+				end
+			else
+				failedClicks = 0
+				State.phase = "RaidFighting"
+			end
+		else
+			local auto = findRaidAuto()
+			if auto then
+				setGuiToggle(auto, true, "fight")
+			end
+			if os.clock() - lastReopen > CFG.RAID_REOPEN_INTERVAL then
+				lastReopen = os.clock()
+				local bossPart, bossModel = findRaidBoss(raid.name)
+				if not bossPart then
+					local saved = savedBossCFrame(raid.name)
+					local root = getRoot()
+					if saved and root then
+						requestStreamAround(saved.Position)
+						teleportIfFar(root, frontOf(saved), CFG.RAID_BOSS_DISTANCE)
+						task.wait(0.5)
+						bossPart, bossModel = findRaidBoss(raid.name)
+					end
+				end
+				if bossPart then
+					bossMissingSince = nil
+					rememberBoss(raid.name, bossPart)
+					teleportInFrontOf(bossPart)
+					if not openBossPanel(bossPart, bossModel) then
+						setStatus(("Raid: %s - fighting / waiting for panel"):format(bossName))
+					end
+				else
+					bossMissingSince = bossMissingSince or os.clock()
+					setStatus(("Raid: looking for %s..."):format(bossName))
+					if os.clock() - (bossMissingSince :: number) > CFG.RAID_BOSS_MISSING_LIMIT then
+						return "boss not found (raid closed?)"
+					end
+				end
+			end
+			task.wait(0.5)
+		end
+	end
+	return "stopped"
+end
+function learnRaidSpots(force: boolean)
+	if State.raidActive then return end
+	local raids = findRaidWorlds()
+	if #raids == 0 then
+		local openButton = findWorldsOpenButton()
+		if openButton then
+			clickAnywhere(openButton)
+			task.wait(WORLDS_MENU_OPEN_DELAY)
+			raids = findRaidWorlds()
+		end
+	end
+	local waitUntil = os.clock() + 4
+	while #raids == 0 and os.clock() < waitUntil do
+		task.wait(0.5)
+		raids = findRaidWorlds()
+	end
+	local todo = {}
+	for _, r in raids do
+		local entry = getSpot(r.name)
+		if force or not (entry and entry.arrival) then
+			table.insert(todo, r)
+		end
+	end
+	if #todo == 0 then
+		raidLog(("Raid spots already saved (%d) - no learning trip needed"):format(State.raidSpotsCount))
+		if not State.lobbySpawn and not LOBBY_CFRAME then
+			State.raidActive = true
+			Builtin.learnLobbySpawn()
+			State.phase = "Waiting"
+			State.raidActive = false
+		end
+		return
+	end
+	State.raidActive = true
+	State.raidStop = false
+	local root = getRoot()
+	local home = root and root.CFrame
+	local humanoid = root and root.Parent and root.Parent:FindFirstChildOfClass("Humanoid")
+	if home and humanoid and humanoid.FloorMaterial ~= Enum.Material.Water
+		and humanoid:GetState() ~= Enum.HumanoidStateType.Swimming and Builtin.saveLobbySpot then
+		Builtin.saveLobbySpot(home)
+	end
+	for i, raid in todo do
+		if not State.alive or State.raidStop then break end
+		setStatus(("Learning raid spots %d/%d: %s"):format(i, #todo, raid.name))
+		local fresh = teleportToRaid(raid)
+		task.wait(1)
+		local bossPart = findRaidBoss(fresh.name)
+		recordSpot(fresh.name, bossPart)
+	end
+	Builtin.learnLobbySpawn()
+	State.phase = "Waiting"
+	State.raidActive = false
+	setStatus(("Raid spots saved: %d"):format(State.raidSpotsCount))
+end
+function runRaids(forced: boolean)
+	if State.raidActive then return end
+	State.raidActive = true
+	State.raidStop = false
+	setAutoFish(false, true)
+	setAutoFight(false, true)
+	local raids = findRaidWorlds()
+	if #raids == 0 then
+		local openButton = findWorldsOpenButton()
+		if openButton then
+			clickAnywhere(openButton)
+			task.wait(WORLDS_MENU_OPEN_DELAY)
+			raids = findRaidWorlds()
+		end
+	end
+	local have: { [string]: boolean } = {}
+	for _, r in raids do have[normalize(r.name)] = true end
+	for key, entry in raidSpots do
+		if not have[key] and type(entry) == "table" and entry.name then
+			table.insert(raids, { name = entry.name, cardText = "" } :: any)
+		end
+	end
+	local names = {}
+	for _, r in raids do table.insert(names, r.name) end
+	raidLog(("Running %d raid(s): %s"):format(#raids, table.concat(names, ", ")))
+	if #raids == 0 then
+		warn("[DagonHub] No raids found in " .. WORLDS_GUI_NAME .. " (no card containing '" .. CFG.RAID_KEYWORD .. "').")
+	end
+	for i, raid in raids do
+		if not State.alive or State.raidStop then break end
+		if not forced and raidWindowLeft() <= 0 then break end
+		State.raidCurrent = ("%s (%d/%d)"):format(raid.name, i, #raids)
+		setStatus(("Raid %d/%d: %s - teleporting"):format(i, #raids, raid.name))
+		local fresh = goToRaid(raid)
+		local result = fightRaid(fresh, forced)
+		raidLog(("%s finished: %s"):format(raid.name, result))
+		State.raidsCompleted += 1
+		State.phase = "RaidStarting"
+		setAutoFight(false, true)
+	end
+	State.raidCurrent = ""
+	State.raidsDoneThisWindow = true
+	setStatus("Raids done - back to lobby spawn")
+	Builtin.learnLobbySpawn()
+	task.wait(1)
+	State.phase = "Waiting"
+	State.wasOnIsland = false
+	State.autoFishOn = nil
+	State.autoFightOn = nil
+	State.raidActive = false
+	setStatus("Raids done - back to Dagon farm")
+end
+local finishedBosses: { [string]: number } = {}
+function bossLoop()
+	while State.alive do
+		if State.autoFightBoss and not State.raidActive then
+			local part, model = findRaidBoss("")
+			local name = model and model.Name or ""
+			if part and model and os.clock() - (finishedBosses[name] or -math.huge) > CFG.RAID_BOSS_REFIGHT_COOLDOWN then
+				local raidName = name
+				for _, entry in raidSpots do
+					if type(entry) == "table" and entry.bossNpc == name and entry.name then
+						raidName = entry.name
+					end
+				end
+				State.raidActive = true
+				State.raidStop = false
+				State.raidCurrent = "Boss: " .. name
+				setAutoFish(false, true)
+				raidLog("Auto Fight Boss: fighting " .. name)
+				local result = fightRaid({ name = raidName, cardText = "" } :: any, true)
+				raidLog(("Auto Fight Boss: %s - %s"):format(name, result))
+				if result ~= "stopped" then
+					finishedBosses[name] = os.clock()
+					Builtin.learnLobbySpawn()
+				end
+				State.raidCurrent = ""
+				State.phase = "Waiting"
+				State.autoFishOn = nil
+				State.autoFightOn = nil
+				State.raidActive = false
+				setStatus(("Boss %s: %s"):format(name, result))
+			end
+		end
+		task.wait(2)
+	end
+end
+function raidLoop()
+	while State.alive do
+		pcall(updateRaidTimer)
+		local ok, isOpen, reason = pcall(RAID_OPEN_CHECK_FUNCTION)
+		local open = ok and isOpen == true
+		local endsLeft = timerSecondsLeft("ends")
+		if not open and endsLeft and endsLeft > 0 then
+			open, reason = true, "timer " .. State.raidTimerText
+		end
+		if open then
+			State.raidLastSignal = tostring(reason)
+		end
+		if open and not State.raidWindowOpen then
+			State.raidWindowOpen = true
+			State.raidOpenedAt = os.clock()
+			State.raidsDoneThisWindow = false
+			print("[DagonHub] RAIDS OPEN - signal: " .. tostring(reason))
+		elseif State.raidWindowOpen and not open and raidWindowLeft() <= 0 then
+			State.raidWindowOpen = false
+			raidLog("Raid window closed")
+		end
+		if State.raidsEnabled and State.raidWindowOpen and not State.raidsDoneThisWindow
+			and not State.raidActive and raidWindowLeft() > 0
+			and (RAIDS_INTERRUPT_DAGON or State.phase ~= "Fighting") then
+			runRaids(false)
+		end
+		task.wait(2)
+	end
+end
+function printRaidScan()
+	local function p(...) print("[DagonHub][Raids]", ...) end
+	p("============ RAID SCAN ============")
+	local raids = findRaidWorlds()
+	p(("Raid worlds in %s: %d"):format(WORLDS_GUI_NAME, #raids))
+	for i, r in raids do
+		p(("  %d. %s  -> %s"):format(i, r.name, getClickable(r.button):GetFullName()))
+		p("     card text: " .. r.cardText)
+	end
+	local open, reason = Builtin.raidOpenCheck()
+	p("Open right now:", tostring(open), reason ~= "" and ("(" .. reason .. ")") or "")
+	local folder = getRaidStatusFolder()
+	p(("---- ReplicatedStorage.%s ----"):format(CFG.RAID_STATUS_NAME), folder and "" or "NOT FOUND")
+	if folder then
+		for _, d in folder:GetDescendants() do
+			p(("  %s [%s]"):format(d:GetFullName(), d.ClassName))
+		end
+		for _, e in raidStatusEntries() do
+			local value = e[3]
+			local extra = ""
+			if type(value) == "number" and value > 1e9 then
+				extra = ("  (unix time: %+.0fs from now)"):format(value - workspace:GetServerTimeNow())
+			end
+			p(("  VALUE %s = %s%s"):format(e[1], serialize(value), extra))
+		end
+	end
+	p("Last RaidNotify:", State.raidNotifyText ~= "" and State.raidNotifyText or "none since script start")
+	local kind, secs, timerText, timerSource = readRaidTimer()
+	p("Raid timer:", kind and ("%s in %ds - %q at %s"):format(kind, secs, timerText, timerSource)
+		or "no countdown text found (raid signs may only exist inside raid worlds)")
+	p("Raid window:", State.raidWindowOpen and ("open, " .. math.floor(raidWindowLeft()) .. "s left") or "closed")
+	refreshRaidInstances()
+	local shown = 0
+	for _, inst in raidInstances do
+		shown += 1
+		if shown > 60 then p("  ...more not shown") break end
+		local t = getText(inst)
+		p(("  workspace item: %s [%s] %s%s"):format(inst:GetFullName(), inst.ClassName,
+			describeValue(inst), t and (" text=%q"):format(t) or ""))
+	end
+	for _, r in raids do
+		local bossPart = findRaidBoss(r.name)
+		p(("Boss %q in this world:"):format(raidBossName(r.name)),
+			bossPart and bossPart:GetFullName() or "no (not in this world / not loaded)")
+	end
+	p("Fight button visible:", findExactButton(CFG.RAID_FIGHT_BUTTON) and "yes" or "no")
+	p("Nightmare button visible:", findExactButton(CFG.RAID_DIFFICULTY) and "yes" or "no")
+	for _, label in CFG.RAID_START_BUTTONS do
+		if findExactButton(label) then p("Start-type button visible:", label) end
+	end
+	p("Battle AUTO visible:", findRaidAuto() and "yes" or "no",
+		" | fireproximityprompt:", execFirePrompt and "yes" or "no")
+	p("===================================")
+end
+end
+buildRaids()
+local screenGui: ScreenGui
+local closeButton: TextButton
+local closeAnimation: () -> ()
+local function buildUI()
+local TweenService = game:GetService("TweenService")
+State.antiAfk  = true
+State.afkSaves = 0
+local okVu, VirtualUser = pcall(function()
+	return game:GetService("VirtualUser")
+end)
+if not okVu then VirtualUser = nil end
+local function antiAfkMethod(): string
+	if VirtualUser then return "VirtualUser" end
+	if VirtualInputManager then return "VirtualInputManager" end
+	return "NONE"
+end
+local function pokeAfk()
+	local ok = false
+	if VirtualUser then
+		ok = pcall(function()
+			VirtualUser:CaptureController()
+			VirtualUser:ClickButton2(Vector2.new())
+		end)
+	end
+	if not ok and VirtualInputManager then
+		ok = pcall(function()
+			VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.F13, false, game)
+			VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.F13, false, game)
+		end)
+	end
+	if ok then
+		State.afkSaves += 1
+		print("[DagonHub] Anti-AFK: prevented idle kick (#" .. State.afkSaves .. ")")
+	else
+		warnThrottled("afk", "Anti-AFK has no input method in this environment.")
+	end
+end
+track(LocalPlayer.Idled:Connect(function()
+	if State.antiAfk then
+		pokeAfk()
+	end
+end))
+State.afkClicker = true
+State.afkClickEvery = 300
+State.afkClicks = 0
+local function emptyScreenSpot(): Vector2?
+	local cam = workspace.CurrentCamera
+	if not cam then return nil end
+	local size = cam.ViewportSize
+	local inset = game:GetService("GuiService"):GetGuiInset()
+	local tries = {
+		{ 0.5, 0.18 }, { 0.3, 0.15 }, { 0.7, 0.15 }, { 0.15, 0.3 }, { 0.85, 0.3 },
+		{ 0.5, 0.3 }, { 0.2, 0.5 }, { 0.8, 0.5 }, { 0.4, 0.25 }, { 0.6, 0.25 },
+	}
+	for _, t in tries do
+		local x, y = size.X * t[1], size.Y * t[2]
+		local guiY = y - inset.Y
+		local blocked = false
+		local ok, objs = pcall(function() return PlayerGui:GetGuiObjectsAtPosition(x, guiY) end)
+		if ok then
+			for _, o in objs do
+				if o.Visible and (o:IsA("GuiButton") or o:IsA("TextBox") or o.BackgroundTransparency < 0.95
+					or (o:IsA("TextLabel") and o.Text ~= "")) then
+					blocked = true
+					break
+				end
+			end
+		end
+		if not blocked then return Vector2.new(x, y) end
+	end
+	return nil
+end
+local function afkClick()
+	if not VirtualInputManager then
+		warnThrottled("afkclick", "AFK clicker needs VirtualInputManager - not available here.")
+		return
+	end
+	local spot = emptyScreenSpot()
+	if not spot then
+		print("[DagonHub] AFK clicker: no empty spot on screen right now - moving the mouse instead")
+	end
+	pcall(function()
+		local p = spot or Vector2.new(5, 5)
+		VirtualInputManager:SendMouseMoveEvent(p.X, p.Y, game)
+		if spot then
+			VirtualInputManager:SendMouseButtonEvent(p.X, p.Y, 0, true, game, 0)
+			task.wait(0.05)
+			VirtualInputManager:SendMouseButtonEvent(p.X, p.Y, 0, false, game, 0)
+		end
+	end)
+	State.afkClicks += 1
+	if spot then
+		print(("[DagonHub] AFK clicker: clicked empty spot %d, %d (#%d)"):format(math.floor(spot.X), math.floor(spot.Y), State.afkClicks))
+	end
+end
+task.spawn(function()
+	local last = os.clock()
+	while State.alive ~= false do
+		task.wait(5)
+		if State.afkClicker and os.clock() - last >= State.afkClickEvery then
+			last = os.clock()
+			pcall(afkClick)
+		end
+	end
+end)
+local old = PlayerGui:FindFirstChild(GUI_NAME)
+if old then old:Destroy() end
+local WINDOW_W, WINDOW_H = 272, 384
+local HEADER_H, STATUS_H, TABS_H, HINT_H = 30, 22, 26, 22
+local Theme = {
+	Bg       = Color3.fromRGB(15, 15, 18),
+	Panel    = Color3.fromRGB(20, 20, 24),
+	Row      = Color3.fromRGB(25, 25, 30),
+	RowHover = Color3.fromRGB(31, 31, 37),
+	Line     = Color3.fromRGB(38, 38, 45),
+	Accent   = Color3.fromRGB(88, 178, 156),
+	Text     = Color3.fromRGB(226, 226, 230),
+	Sub      = Color3.fromRGB(128, 128, 138),
+	Dim      = Color3.fromRGB(84, 84, 94),
+	Warn     = Color3.fromRGB(222, 168, 74),
+	Danger   = Color3.fromRGB(214, 88, 88),
+	Purple   = Color3.fromRGB(150, 128, 220),
+}
+Theme.Card, Theme.CardHover, Theme.Inset, Theme.Stroke = Theme.Row, Theme.RowHover, Theme.Panel, Theme.Line
+Theme.SubText, Theme.Accent1, Theme.Accent2, Theme.On = Theme.Sub, Theme.Accent, Theme.Purple, Theme.Accent
+local FONT       = Enum.Font.GothamMedium
+local FONT_BOLD  = Enum.Font.GothamBold
+local FONT_MONO  = Enum.Font.RobotoMono
+local PHASE_COLORS = {
+	Idle         = Theme.Dim,
+	Waiting      = Theme.Warn,
+	Locating     = Theme.Warn,
+	Returning    = Theme.Purple,
+	Fishing      = Theme.Accent,
+	Fighting     = Theme.Danger,
+	Sailing      = Theme.Accent,
+	RaidStarting = Theme.Purple,
+	RaidFighting = Theme.Danger,
+}
+local function tween(obj: Instance, time: number, props: { [string]: any }, style: Enum.EasingStyle?, dir: Enum.EasingDirection?)
+	local t = TweenService:Create(obj, TweenInfo.new(time, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out), props)
+	t:Play()
+	return t
+end
+local function create(className: string, props: { [string]: any }, children: { Instance }?): Instance
+	local inst = Instance.new(className)
+	for key, value in props do
+		if key ~= "Parent" then
+			(inst :: any)[key] = value
+		end
+	end
+	if children then
+		for _, child in children do
+			child.Parent = inst
+		end
+	end
+	if props.Parent then
+		inst.Parent = props.Parent
+	end
+	return inst
+end
+local function corner(radius: number)
+	return create("UICorner", { CornerRadius = UDim.new(0, math.min(radius, 5)) })
+end
+local function stroke(color: Color3, thickness: number?, transparency: number?)
+	return create("UIStroke", {
+		Color = color,
+		Thickness = thickness or 1,
+		Transparency = transparency or 0,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+	})
+end
+local function accentGradient(_rotation: number?)
+	return create("UIGradient", { Color = ColorSequence.new(Theme.Accent) })
+end
+local function text(props: { [string]: any }, children: { Instance }?): TextLabel
+	local merged: { [string]: any } = {
+		BackgroundTransparency = 1,
+		Font = FONT,
+		TextSize = 12,
+		TextColor3 = Theme.Text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	}
+	for k, v in props do merged[k] = v end
+	if merged.Font == Enum.Font.GothamBlack then merged.Font = FONT_BOLD end
+	if merged.Font == Enum.Font.Gotham then merged.Font = FONT end
+	merged.TextSize = math.min(merged.TextSize, 13)
+	return create("TextLabel", merged, children) :: TextLabel
+end
+local function hover(obj: GuiObject, normal: Color3, hovered: Color3)
+	track(obj.MouseEnter:Connect(function() tween(obj, 0.12, { BackgroundColor3 = hovered }) end))
+	track(obj.MouseLeave:Connect(function() tween(obj, 0.12, { BackgroundColor3 = normal }) end))
+end
+local function pressEffect(button: GuiButton)
+	local scale = create("UIScale", { Parent = button }) :: UIScale
+	track(button.MouseButton1Down:Connect(function() tween(scale, 0.06, { Scale = 0.97 }) end))
+	track(button.MouseButton1Up:Connect(function() tween(scale, 0.12, { Scale = 1 }) end))
+	track(button.MouseLeave:Connect(function() tween(scale, 0.12, { Scale = 1 }) end))
+end
+screenGui = create("ScreenGui", {
+	Name = GUI_NAME,
+	ResetOnSpawn = false,
+	IgnoreGuiInset = true,
+	DisplayOrder = 100,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	Parent = PlayerGui,
+}) :: ScreenGui
+local window = create("Frame", {
+	Name = "Window",
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.new(0, 24, 0.5, 0),
+	Size = UDim2.fromOffset(WINDOW_W, WINDOW_H),
+	BackgroundColor3 = Theme.Bg,
+	ClipsDescendants = true,
+	Visible = false,
+	Parent = screenGui,
+}, { corner(6), stroke(Theme.Line, 1, 0) }) :: Frame
+local windowScale = create("UIScale", { Scale = 0.96, Parent = window }) :: UIScale
+local function hline(y: number)
+	create("Frame", {
+		Position = UDim2.fromOffset(0, y),
+		Size = UDim2.new(1, 0, 0, 1),
+		BackgroundColor3 = Theme.Line,
+		BorderSizePixel = 0,
+		Parent = window,
+	})
+end
+local header = create("Frame", {
+	Name = "Header",
+	Size = UDim2.new(1, 0, 0, HEADER_H),
+	BackgroundTransparency = 1,
+	Parent = window,
+}) :: Frame
+text({
+	Text = "KATHUB",
+	Font = FONT_BOLD,
+	TextSize = 12,
+	Position = UDim2.fromOffset(12, 0),
+	Size = UDim2.new(0, 100, 1, 0),
+	Parent = header,
+})
+text({
+	Text = "v" .. string.match(SCRIPT_VERSION, "^%S+"),
+	Font = FONT_MONO,
+	TextSize = 10,
+	TextColor3 = Theme.Dim,
+	Position = UDim2.fromOffset(84, 1),
+	Size = UDim2.new(0, 30, 1, 0),
+	Parent = header,
+})
+local function headerButton(label: string, xOffset: number, hoverColor: Color3): TextButton
+	local b = create("TextButton", {
+		Text = label,
+		Font = FONT_BOLD,
+		TextSize = 12,
+		TextColor3 = Theme.Sub,
+		AutoButtonColor = false,
+		BackgroundColor3 = Theme.Bg,
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, xOffset, 0.5, 0),
+		Size = UDim2.fromOffset(20, 20),
+		Parent = header,
+	}, { corner(4) }) :: TextButton
+	hover(b, Theme.Bg, hoverColor)
+	return b
+end
+local minimizeButton = headerButton("-", -32, Theme.Row)
+closeButton = headerButton("x", -8, Theme.Danger)
+local statusDot = create("Frame", {
+	AnchorPoint = Vector2.new(0, 0.5),
+	Position = UDim2.new(0, 12, 0, HEADER_H + STATUS_H / 2),
+	Size = UDim2.fromOffset(6, 6),
+	BackgroundColor3 = Theme.Dim,
+	Parent = window,
+}, { create("UICorner", { CornerRadius = UDim.new(1, 0) }) }) :: Frame
+local statusLabel = text({
+	Text = "Idle",
+	TextSize = 11,
+	TextColor3 = Theme.Sub,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	Position = UDim2.fromOffset(24, HEADER_H),
+	Size = UDim2.new(1, -84, 0, STATUS_H),
+	Parent = window,
+})
+local uptimeValue = text({
+	Text = "--:--",
+	Font = FONT_MONO,
+	TextSize = 11,
+	TextColor3 = Theme.Dim,
+	TextXAlignment = Enum.TextXAlignment.Right,
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -12, 0, HEADER_H),
+	Size = UDim2.fromOffset(60, STATUS_H),
+	Parent = window,
+})
+hline(HEADER_H + STATUS_H)
+local lastStatus = ""
+setStatus = function(newText: string)
+	newText = (newText:gsub("^Status:%s*", ""))
+	if newText ~= lastStatus and statusLabel.Parent then
+		lastStatus = newText
+		statusLabel.Text = newText
+	end
+end
+local TABS_Y = HEADER_H + STATUS_H + 1
+local tabHolder = create("Frame", {
+	Name = "Tabs",
+	Position = UDim2.fromOffset(0, TABS_Y),
+	Size = UDim2.new(1, 0, 0, TABS_H),
+	BackgroundTransparency = 1,
+	Parent = window,
+}, {
+	create("UIListLayout", {
+		FillDirection = Enum.FillDirection.Horizontal,
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}),
+	create("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }),
+}) :: Frame
+hline(TABS_Y + TABS_H)
+local PAGES_Y = TABS_Y + TABS_H + 1
+local pagesHolder = create("Frame", {
+	Name = "Pages",
+	Position = UDim2.fromOffset(0, PAGES_Y),
+	Size = UDim2.new(1, 0, 1, -(PAGES_Y + HINT_H + 1)),
+	BackgroundTransparency = 1,
+	Parent = window,
+}) :: Frame
+local function makePage(name: string): ScrollingFrame
+	return create("ScrollingFrame", {
+		Name = name,
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 2,
+		ScrollBarImageColor3 = Theme.Line,
+		CanvasSize = UDim2.new(),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		Visible = false,
+		Parent = pagesHolder,
+	}, {
+		create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 4) }),
+		create("UIPadding", {
+			PaddingTop = UDim.new(0, 8),
+			PaddingBottom = UDim.new(0, 8),
+			PaddingLeft = UDim.new(0, 8),
+			PaddingRight = UDim.new(0, 10),
+		}),
+	}) :: ScrollingFrame
+end
+local farmPage   = makePage("Farm")
+local combatPage = makePage("Combat")
+local raidPage   = makePage("Raids")
+local visualPage = makePage("Visual")
+local miscPage   = makePage("Misc")
+local configPage = makePage("Config")
+local content: Instance = farmPage
+hline(WINDOW_H - HINT_H - 1)
+local DEFAULT_HINT = "RightShift hides the menu"
+local hintLabel = text({
+	Text = DEFAULT_HINT,
+	TextSize = 10,
+	TextColor3 = Theme.Dim,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	AnchorPoint = Vector2.new(0, 1),
+	Position = UDim2.new(0, 12, 1, 0),
+	Size = UDim2.new(1, -24, 0, HINT_H),
+	Parent = window,
+})
+local function withHint(obj: GuiObject, hint: string)
+	track(obj.MouseEnter:Connect(function() hintLabel.Text = hint end))
+	track(obj.MouseLeave:Connect(function() hintLabel.Text = DEFAULT_HINT end))
+end
+local tabs: { { button: TextButton, bar: Frame, page: ScrollingFrame } } = {}
+local function selectTab(index: number)
+	for i, tab in tabs do
+		local active = i == index
+		tab.page.Visible = active
+		tween(tab.button, 0.15, { TextColor3 = active and Theme.Text or Theme.Sub })
+		tween(tab.bar, 0.15, { BackgroundTransparency = active and 0 or 1 })
+	end
+end
+local function addTab(label: string, page: ScrollingFrame)
+	local index = #tabs + 1
+	local button = create("TextButton", {
+		Text = label,
+		Font = FONT,
+		TextSize = 10,
+		TextColor3 = Theme.Sub,
+		AutoButtonColor = false,
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1 / 6, 0, 1, 0),
+		LayoutOrder = index,
+		Parent = tabHolder,
+	}) :: TextButton
+	local bar = create("Frame", {
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, 0),
+		Size = UDim2.new(0.7, 0, 0, 2),
+		BackgroundColor3 = Theme.Accent,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Parent = button,
+	}) :: Frame
+	tabs[index] = { button = button, bar = bar, page = page }
+	track(button.MouseButton1Click:Connect(function() selectTab(index) end))
+end
+addTab("Farm", farmPage)
+addTab("Combat", combatPage)
+addTab("Raids", raidPage)
+addTab("Visual", visualPage)
+addTab("Misc", miscPage)
+addTab("Config", configPage)
+local order = 0
+local function nextOrder(): number
+	order += 1
+	return order
+end
+local function sectionHeader(title: string)
+	text({
+		Text = string.upper(title),
+		Font = FONT_BOLD,
+		TextSize = 9,
+		TextColor3 = Theme.Dim,
+		Size = UDim2.new(1, 0, 0, 16),
+		LayoutOrder = nextOrder(),
+		Parent = content,
+	}, { create("UIPadding", { PaddingLeft = UDim.new(0, 2), PaddingTop = UDim.new(0, 4) }) })
+end
+local toggleRegistry: { [string]: { get: () -> boolean, set: (boolean) -> () } } = {}
+local toggleOrder: { string } = {}
+local applyAutoload: () -> () = function() end
+local function createToggle(title: string, description: string, default: boolean, onChanged: (boolean) -> ())
+	local value = default
+	local row = create("TextButton", {
+		Text = "",
+		AutoButtonColor = false,
+		Size = UDim2.new(1, 0, 0, 28),
+		BackgroundColor3 = Theme.Row,
+		LayoutOrder = nextOrder(),
+		Parent = content,
+	}, { corner(4) }) :: TextButton
+	hover(row, Theme.Row, Theme.RowHover)
+	withHint(row, description)
+	text({
+		Text = title,
+		TextSize = 12,
+		Position = UDim2.fromOffset(10, 0),
+		Size = UDim2.new(1, -54, 1, 0),
+		Parent = row,
+	})
+	local switch = create("Frame", {
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -10, 0.5, 0),
+		Size = UDim2.fromOffset(26, 14),
+		BackgroundColor3 = Theme.Line,
+		Parent = row,
+	}, { create("UICorner", { CornerRadius = UDim.new(1, 0) }) }) :: Frame
+	local knob = create("Frame", {
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 2, 0.5, 0),
+		Size = UDim2.fromOffset(10, 10),
+		BackgroundColor3 = Theme.Sub,
+		Parent = switch,
+	}, { create("UICorner", { CornerRadius = UDim.new(1, 0) }) }) :: Frame
+	local function render(animate: boolean)
+		local t = animate and 0.15 or 0
+		tween(switch, t, { BackgroundColor3 = value and Theme.Accent or Theme.Line })
+		tween(knob, t, {
+			Position = value and UDim2.new(0, 14, 0.5, 0) or UDim2.new(0, 2, 0.5, 0),
+			BackgroundColor3 = value and Theme.Bg or Theme.Sub,
+		})
+	end
+	track(row.MouseButton1Click:Connect(function()
+		value = not value
+		render(true)
+		onChanged(value)
+	end))
+	render(false)
+	toggleRegistry[title] = {
+		get = function() return value end,
+		set = function(v: boolean)
+			if v ~= value then
+				value = v
+				render(true)
+				onChanged(v)
+			end
+		end,
+	}
+	table.insert(toggleOrder, title)
+end
+local function createButton(parent: Instance, label: string, primary: boolean, size: UDim2): TextButton
+	label = (label:gsub("^[^%w]+%s*", "")) -- strip any icon prefix
+	local bg = primary and Theme.Accent or Theme.Row
+	local b = create("TextButton", {
+		Text = label,
+		Font = FONT,
+		TextSize = 11,
+		TextColor3 = primary and Theme.Bg or Theme.Text,
+		AutoButtonColor = false,
+		BackgroundColor3 = bg,
+		Size = UDim2.new(size.X.Scale, size.X.Offset, 0, 26),
+		Parent = parent,
+	}, { corner(4), stroke(primary and Theme.Accent or Theme.Line, 1, 0) }) :: TextButton
+	hover(b, bg, primary and Theme.Accent:Lerp(Color3.new(1, 1, 1), 0.12) or Theme.RowHover)
+	pressEffect(b)
+	return b
+end
+local function buttonRow(height: number?): Frame
+	return create("Frame", {
+		Size = UDim2.new(1, 0, 0, height or 26),
+		BackgroundTransparency = 1,
+		LayoutOrder = nextOrder(),
+		Parent = content,
+	}, {
+		create("UIListLayout", {
+			FillDirection = Enum.FillDirection.Horizontal,
+			SortOrder = Enum.SortOrder.LayoutOrder,
+			Padding = UDim.new(0, 4),
+		}),
+	}) :: Frame
+end
+local function infoLine(label: string): TextLabel
+	local row = create("Frame", {
+		Size = UDim2.new(1, 0, 0, 18),
+		BackgroundTransparency = 1,
+		LayoutOrder = nextOrder(),
+		Parent = content,
+	})
+	text({ Text = label, TextSize = 11, TextColor3 = Theme.Sub, Position = UDim2.fromOffset(2, 0), Size = UDim2.new(0.5, 0, 1, 0), Parent = row })
+	return text({
+		Text = "-",
+		Font = FONT_MONO,
+		TextSize = 11,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -2, 0, 0),
+		Size = UDim2.new(0.6, 0, 1, 0),
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Parent = row,
+	})
+end
+content = farmPage
+sectionHeader("Dagon")
+createToggle("Master Farm", "Lobby, island, fish, Dagon, back to lobby", false, function(on)
+	State.farmEnabled = on
+	State.farmStartedAt = on and os.clock() or nil
+	if not on then setStatus("Stopping...") end
+end)
+createToggle("Wait over water", "Off: go to the lobby after Dagon. On: stay, standing just above the water", false, function(on)
+	State.waitAtSea = on
+	if not on and State.atSea and Builtin.removeSeaPlatform then
+		Builtin.removeSeaPlatform()
+		if State.farmEnabled and State.phase == "Waiting" then
+			task.spawn(Builtin.goToLobby)
+		end
+	end
+end)
+createToggle("Boat mode", "Ride your fastest boat to each island (turns itself off if the server controls the boat)", false, function(on)
+	State.travelByBoat = on
+end)
+Builtin.disableBoatMode = function()
+	local t = toggleRegistry["Boat mode"]
+	if t then t.set(false) else State.travelByBoat = false end
+end
+local lobbyRow = buttonRow()
+local lobbyButton = createButton(lobbyRow, "Go to lobby", false, UDim2.fromScale(1, 0))
+withHint(lobbyButton, "Teleport to the lobby spawn now")
+local lobbyBusy = false
+track(lobbyButton.MouseButton1Click:Connect(function()
+	if lobbyBusy then return end
+	lobbyBusy = true
+	setStatus("Going to lobby...")
+	task.spawn(function()
+		if not Builtin.goToLobby() then
+			safeCall("RETURN_TO_LOBBY_FUNCTION", RETURN_TO_LOBBY_FUNCTION)
+		end
+		lobbyBusy = false
+	end)
+end))
+sectionHeader("Session")
+local islandsValue = infoLine("Islands visited")
+local dagonsValue  = infoLine("Dagons fought")
+local afkValue     = infoLine("AFK kicks blocked")
+local function buildDropStats()
+	sectionHeader("Drops per hour")
+	local env = getfenv() :: any
+	local Http = game:GetService("HttpService")
+	local PATH = "DagonHub/drops_" .. LocalPlayer.Name .. ".json"
+	local data = { seconds = 0, dagons = 0, items = {} :: { [string]: number } }
+	pcall(function()
+		if type(env.isfile) == "function" and env.isfile(PATH) then
+			local saved = Http:JSONDecode(env.readfile(PATH))
+			if type(saved) == "table" then
+				data.seconds = tonumber(saved.seconds) or 0
+				data.dagons = tonumber(saved.dagons) or 0
+				data.items = type(saved.items) == "table" and saved.items or {}
+			end
+		end
+	end)
+	local function save()
+		if type(env.writefile) ~= "function" then return end
+		pcall(function()
+			if type(env.isfolder) == "function" and not env.isfolder("DagonHub") then env.makefolder("DagonHub") end
+			env.writefile(PATH, Http:JSONEncode(data))
+		end)
+	end
+	local timeValue = infoLine("Farm time")
+	local dagonRate = infoLine("Dagons")
+	local itemValues: { [string]: TextLabel } = {}
+	for _, entry in CFG.REWARD_WHITELIST do
+		itemValues[entry[1]] = infoLine(entry[1])
+	end
+	Builtin.onDrop = function(name: string, amount: number)
+		local n = normalize(name)
+		for _, entry in CFG.REWARD_WHITELIST do
+			if string.find(n, normalize(entry[2]), 1, true) then
+				data.items[entry[1]] = (data.items[entry[1]] or 0) + amount
+				return
+			end
+		end
+	end
+	Builtin.onDagonFought = function()
+		data.dagons += 1
+	end
+	local function fmt(total: number): string
+		local hours = data.seconds / 3600
+		if hours < 0.01 then return ("%d"):format(total) end
+		return ("%d  (%.1f/h)"):format(total, total / hours)
+	end
+	local function refresh()
+		local t = math.floor(data.seconds)
+		timeValue.Text = ("%d:%02d:%02d"):format(t // 3600, (t // 60) % 60, t % 60)
+		dagonRate.Text = fmt(data.dagons)
+		for label, value in itemValues do
+			value.Text = fmt(data.items[label] or 0)
+		end
+	end
+	local resetRow = buttonRow()
+	local resetButton = createButton(resetRow, "Reset drop stats", false, UDim2.fromScale(1, 0))
+	withHint(resetButton, "Start the drops-per-hour count over from zero")
+	track(resetButton.MouseButton1Click:Connect(function()
+		data.seconds, data.dagons, data.items = 0, 0, {}
+		save()
+		refresh()
+	end))
+	refresh()
+	task.spawn(function()
+		local last = os.clock()
+		local sinceSave = 0
+		while State.alive ~= false do
+			task.wait(1)
+			local now = os.clock()
+			if State.farmEnabled then
+				data.seconds += now - last
+				sinceSave += now - last
+			end
+			last = now
+			refresh()
+			if sinceSave >= 30 then
+				sinceSave = 0
+				save()
+			end
+		end
+		save()
+	end)
+	Builtin.saveDropStats = save
+end
+buildDropStats()
+content = combatPage
+sectionHeader("Dagon fight")
+createToggle("Fast attack", "Rapidly toggles the boss panel AUTO for more damage", FAST_ATTACK_ON_BY_DEFAULT, function(on)
+	State.fastAttack = on
+end)
+local delayCard = create("Frame", {
+	Size = UDim2.new(1, 0, 0, 40),
+	BackgroundColor3 = Theme.Row,
+	LayoutOrder = nextOrder(),
+	Parent = content,
+}, { corner(4) }) :: Frame
+withHint(delayCard, "Seconds between AUTO on/off - lower is faster")
+text({
+	Text = "Attack delay",
+	TextSize = 12,
+	Position = UDim2.fromOffset(10, 4),
+	Size = UDim2.new(1, -70, 0, 18),
+	Parent = delayCard,
+})
+local delayBox = create("TextBox", {
+	Text = string.format("%.2f", FAST_ATTACK_DEFAULT),
+	Font = FONT_MONO,
+	TextSize = 11,
+	TextColor3 = Theme.Accent,
+	ClearTextOnFocus = false,
+	BackgroundColor3 = Theme.Panel,
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -10, 0, 5),
+	Size = UDim2.fromOffset(44, 16),
+	Parent = delayCard,
+}, { corner(3), stroke(Theme.Line, 1, 0) }) :: TextBox
+local sliderBar = create("Frame", {
+	Position = UDim2.fromOffset(10, 29),
+	Size = UDim2.new(1, -20, 0, 3),
+	BackgroundColor3 = Theme.Line,
+	BorderSizePixel = 0,
+	Parent = delayCard,
+}) :: Frame
+local sliderFill = create("Frame", {
+	Size = UDim2.fromScale(0, 1),
+	BackgroundColor3 = Theme.Accent,
+	BorderSizePixel = 0,
+	Parent = sliderBar,
+}) :: Frame
+local sliderKnob = create("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0, 0.5),
+	Size = UDim2.fromOffset(9, 9),
+	BackgroundColor3 = Theme.Text,
+	ZIndex = 2,
+	Parent = sliderBar,
+}, { create("UICorner", { CornerRadius = UDim.new(1, 0) }) }) :: Frame
+local function setDelay(value: number)
+	value = math.clamp(value, FAST_ATTACK_MIN, FAST_ATTACK_MAX)
+	value = math.floor(value * 100 + 0.5) / 100
+	State.attackDelay = value
+	local alpha = (value - FAST_ATTACK_MIN) / (FAST_ATTACK_MAX - FAST_ATTACK_MIN)
+	sliderFill.Size = UDim2.fromScale(alpha, 1)
+	sliderKnob.Position = UDim2.fromScale(alpha, 0.5)
+	delayBox.Text = string.format("%.2f", value)
+end
+local sliding = false
+local function slideTo(x: number)
+	local alpha = math.clamp((x - sliderBar.AbsolutePosition.X) / sliderBar.AbsoluteSize.X, 0, 1)
+	setDelay(FAST_ATTACK_MIN + alpha * (FAST_ATTACK_MAX - FAST_ATTACK_MIN))
+end
+local sliderHitbox = create("TextButton", {
+	Text = "",
+	BackgroundTransparency = 1,
+	Size = UDim2.new(1, 0, 0, 16),
+	Position = UDim2.new(0, 0, 0.5, -8),
+	ZIndex = 3,
+	Parent = sliderBar,
+}) :: TextButton
+track(sliderHitbox.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		sliding = true
+		slideTo(input.Position.X)
+	end
+end))
+track(delayBox.FocusLost:Connect(function()
+	setDelay(tonumber(delayBox.Text) or State.attackDelay)
+end))
+setDelay(FAST_ATTACK_DEFAULT)
+content = miscPage
+sectionHeader("General")
+createToggle("Anti-AFK", "Blocks the 20-minute idle kick", true, function(on)
+	State.antiAfk = on
+end)
+createToggle("AFK clicker (5 min)", "Clicks an empty spot of the screen every 5 minutes so you don't get idle-kicked", true, function(on)
+	State.afkClicker = on
+end)
+content = visualPage
+sectionHeader("Performance")
+local restoreGraphics: () -> ()
+local function buildExtras()
+local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local EFFECT_CLASSES = {
+	ParticleEmitter = "Enabled", Trail = "Enabled", Beam = "Enabled",
+	Smoke = "Enabled", Fire = "Enabled", Sparkles = "Enabled",
+}
+local function setPropIn(store: { [Instance]: { [string]: any } }, inst: Instance, prop: string, value: any)
+	local ok, current = pcall(function() return (inst :: any)[prop] end)
+	if not ok or current == value then return end
+	store[inst] = store[inst] or {}
+	if store[inst][prop] == nil then
+		store[inst][prop] = current
+	end
+	pcall(function() (inst :: any)[prop] = value end)
+end
+local function restoreAll(store: { [Instance]: { [string]: any } })
+	for inst, props in store do
+		if inst.Parent then
+			for prop, value in props do
+				pcall(function() (inst :: any)[prop] = value end)
+			end
+		end
+	end
+	table.clear(store)
+end
+local function looksLikeEffect(inst: Instance): boolean
+	local n = normalize(inst.Name)
+	for _, word in CFG.LAG_HIDE_NAMES do
+		if string.find(n, normalize(word), 1, true) then return true end
+	end
+	return false
+end
+local lagStore: { [Instance]: { [string]: any } } = {}
+local lagConnections: { RBXScriptConnection } = {}
+local function calm(inst: Instance)
+	local prop = EFFECT_CLASSES[inst.ClassName]
+	if prop then
+		setPropIn(lagStore, inst, prop, false)
+	elseif inst:IsA("Explosion") then
+		setPropIn(lagStore, inst, "Visible", false)
+	elseif inst:IsA("BasePart") and not inst.CanCollide and looksLikeEffect(inst) then
+		setPropIn(lagStore, inst, "LocalTransparencyModifier", 1) -- never solid parts
+	elseif (inst:IsA("Decal") or inst:IsA("Texture")) and inst.Parent and looksLikeEffect(inst.Parent) then
+		setPropIn(lagStore, inst, "Transparency", 1)
+	end
+end
+local loggedEffects = 0
+local function isEffectLooking(part: BasePart): boolean
+	if looksLikeEffect(part) then return true end
+	if part.Transparency > 0.05 or part.Material == Enum.Material.ForceField
+		or part.Material == Enum.Material.Neon or part.Material == Enum.Material.Glass then
+		return true
+	end
+	return part:FindFirstChildWhichIsA("Decal") ~= nil or part:FindFirstChildWhichIsA("Texture") ~= nil
+end
+local function calmNearbyEffect(part: BasePart)
+	if not part.Parent or part.CanCollide then return end
+	local root = getRoot()
+	if not root or (part.Position - root.Position).Magnitude > CFG.LAG_EFFECT_RADIUS then return end
+	local model = part:FindFirstAncestorWhichIsA("Model")
+	while model do
+		if Players:GetPlayerFromCharacter(model) then return end
+		model = model.Parent and model.Parent:FindFirstAncestorWhichIsA("Model")
+	end
+	if part:FindFirstAncestorWhichIsA("Tool") then return end
+	local current: Instance? = part.Parent
+	while current and current ~= workspace do
+		local upper = string.upper(current.Name)
+		if string.find(upper, "PET", 1, true) or current.Name == "FishingBoats" then return end -- pets, boats
+		current = current.Parent
+	end
+	if not isEffectLooking(part) then return end
+	setPropIn(lagStore, part, "LocalTransparencyModifier", 1)
+	for _, d in part:GetDescendants() do
+		if d:IsA("Decal") or d:IsA("Texture") then
+			setPropIn(lagStore, d, "Transparency", 1)
+		end
+	end
+	if loggedEffects < 10 then
+		loggedEffects += 1
+		print("[DagonHub] Reduce Lag hid effect: " .. part:GetFullName())
+	end
+end
+local guiSpawnCounts: { [string]: number } = {}
+local function setReduceLag(on: boolean)
+	for _, c in lagConnections do c:Disconnect() end
+	table.clear(lagConnections)
+	if on then
+		task.spawn(function()
+			for i, d in workspace:GetDescendants() do
+				calm(d)
+				if i % 3000 == 0 then task.wait() end
+			end
+		end)
+		table.insert(lagConnections, workspace.DescendantAdded:Connect(function(d)
+			calm(d)
+			if d:IsA("BasePart") then
+				task.defer(calmNearbyEffect, d)
+			end
+		end))
+		setPropIn(lagStore, Lighting, "GlobalShadows", false)
+		for _, e in Lighting:GetChildren() do
+			if e:IsA("PostEffect") then setPropIn(lagStore, e, "Enabled", false) end
+		end
+		local terrain = workspace:FindFirstChildOfClass("Terrain")
+		if terrain then
+			setPropIn(lagStore, terrain, "WaterWaveSize", 0)
+			setPropIn(lagStore, terrain, "WaterWaveSpeed", 0)
+			setPropIn(lagStore, terrain, "WaterReflectance", 0)
+			setPropIn(lagStore, terrain, "Decoration", false)
+		end
+		pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Level01 end)
+		table.insert(lagConnections, PlayerGui.DescendantAdded:Connect(function(d)
+			local sg = d:FindFirstAncestorWhichIsA("ScreenGui")
+			if sg and sg.Name ~= GUI_NAME then
+				guiSpawnCounts[sg.Name] = (guiSpawnCounts[sg.Name] or 0) + 1
+			end
+		end))
+		task.spawn(function()
+			while State.reduceLag and State.alive do
+				task.wait(60)
+				local list = {}
+				for name, count in guiSpawnCounts do table.insert(list, { name, count }) end
+				table.sort(list, function(a, b) return a[2] > b[2] end)
+				local parts = {}
+				for i = 1, math.min(5, #list) do
+					table.insert(parts, ("%s x%d"):format(list[i][1], list[i][2]))
+				end
+				if #parts > 0 then
+					print("[DagonHub] Busiest screen GUIs last minute (for hiding popups): " .. table.concat(parts, ", "))
+				end
+				table.clear(guiSpawnCounts)
+			end
+		end)
+		print("[DagonHub] Reduce Lag ON")
+	else
+		restoreAll(lagStore)
+		pcall(function() settings().Rendering.QualityLevel = Enum.QualityLevel.Automatic end)
+		print("[DagonHub] Reduce Lag OFF - settings restored")
+	end
+end
+local hideStore: { [Instance]: { [string]: any } } = {}
+State.hidePlayers = false
+local function hideVisual(inst: Instance)
+	if inst:IsA("BasePart") then
+		setPropIn(hideStore, inst, "LocalTransparencyModifier", 1)
+	elseif inst:IsA("Decal") or inst:IsA("Texture") then
+		setPropIn(hideStore, inst, "Transparency", 1)
+	elseif inst:IsA("BillboardGui") or inst:IsA("SurfaceGui") then
+		setPropIn(hideStore, inst, "Enabled", false)
+	elseif EFFECT_CLASSES[inst.ClassName] then
+		setPropIn(hideStore, inst, EFFECT_CLASSES[inst.ClassName], false)
+	elseif inst:IsA("Highlight") then
+		setPropIn(hideStore, inst, "Enabled", false)
+	end
+end
+local function hideModel(model: Instance)
+	hideVisual(model)
+	for _, d in model:GetDescendants() do hideVisual(d) end
+end
+local function petOwner(model: Instance): Player?
+	for attr, value in model:GetAttributes() do
+		local n = normalize(attr)
+		if string.find(n, "OWNER", 1, true) or n == "USERID" or n == "PLAYER" then
+			for _, p in Players:GetPlayers() do
+				if value == p.UserId or value == p.Name or tostring(value) == tostring(p.UserId) then return p end
+			end
+		end
+	end
+	local ownerValue = model:FindFirstChild("Owner")
+	if ownerValue and ownerValue:IsA("ObjectValue") and ownerValue.Value and ownerValue.Value:IsA("Player") then
+		return ownerValue.Value :: Player
+	end
+	for _, p in Players:GetPlayers() do
+		if string.find(model.Name, p.Name, 1, true) then return p end
+	end
+	return nil
+end
+local function hideOthersOnce()
+	for _, p in Players:GetPlayers() do
+		if p ~= LocalPlayer and p.Character then
+			hideModel(p.Character)
+		end
+	end
+	for _, child in workspace:GetChildren() do
+		if string.find(normalize(child.Name), "PET", 1, true) and not child:IsA("BasePart") then
+			for _, pet in child:GetDescendants() do
+				if pet:IsA("Model") and pet.Parent and not pet.Parent:IsA("Model") then
+					local owner = petOwner(pet)
+					if owner ~= LocalPlayer then hideModel(pet) end
+				end
+			end
+			for _, pet in child:GetChildren() do
+				if pet:IsA("Model") or pet:IsA("Folder") then
+					local owner = petOwner(pet)
+					if owner ~= LocalPlayer then hideModel(pet) end
+				end
+			end
+		end
+	end
+end
+local function setHidePlayers(on: boolean)
+	State.hidePlayers = on
+	if on then
+		task.spawn(function()
+			while State.hidePlayers and State.alive do
+				pcall(hideOthersOnce)
+				task.wait(3)
+			end
+		end)
+		print("[DagonHub] Hiding other players and pets")
+	else
+		restoreAll(hideStore)
+		print("[DagonHub] Other players and pets visible again")
+	end
+end
+local blackout = create("Frame", {
+	Name = "Blackout",
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = Color3.new(0, 0, 0),
+	BorderSizePixel = 0,
+	ZIndex = 0,
+	Visible = false,
+	Parent = screenGui,
+}, {
+	text({
+		Text = "Black screen on - farming keeps running",
+		TextSize = 12,
+		TextColor3 = Color3.fromRGB(70, 74, 92),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -16),
+		Size = UDim2.new(1, 0, 0, 16),
+	}),
+}) :: Frame
+local function setBlackScreen(on: boolean)
+	blackout.Visible = on
+	pcall(function() RunService:Set3dRenderingEnabled(not on) end)
+end
+createToggle("Reduce lag", "Hides fishing battle animation, ripples, particles, shadows", false, function(on)
+	State.reduceLag = on
+	setReduceLag(on)
+end)
+createToggle("Hide players & pets", "Other people, their pets and name tags (your screen only)", false, function(on)
+	setHidePlayers(on)
+end)
+State.hideCatchPopups = false
+local popupConnections: { RBXScriptConnection } = {}
+local function popupRoot(label: Instance): Instance?
+	local billboard = label:FindFirstAncestorWhichIsA("BillboardGui")
+	if billboard then return billboard end
+	local screen = label:FindFirstAncestorWhichIsA("ScreenGui")
+	if not screen or screen.Name == GUI_NAME then return nil end
+	local root: Instance = label
+	local current = label.Parent
+	while current and current ~= screen and #current:GetDescendants() <= CFG.POPUP_MAX_PARTS do
+		root = current
+		current = current.Parent
+	end
+	return root
+end
+local function hideVisualTree(inst: Instance)
+	local function hideOne(x: Instance)
+		if x:IsA("BasePart") then
+			x.LocalTransparencyModifier = 1
+		elseif x:IsA("Decal") or x:IsA("Texture") then
+			x.Transparency = 1
+		elseif x:IsA("BillboardGui") or x:IsA("SurfaceGui") or x:IsA("Highlight") then
+			(x :: any).Enabled = false
+		elseif x:IsA("GuiObject") then
+			x.Visible = false
+		elseif x:IsA("ParticleEmitter") or x:IsA("Trail") or x:IsA("Beam") or x:IsA("Sparkles") then
+			(x :: any).Enabled = false
+		end
+	end
+	pcall(hideOne, inst)
+	for _, d in inst:GetDescendants() do pcall(hideOne, d) end
+end
+local function insideCharacter(inst: Instance): boolean
+	local model = inst:FindFirstAncestorWhichIsA("Model")
+	while model do
+		if Players:GetPlayerFromCharacter(model) then return true end
+		model = model.Parent and model.Parent:FindFirstAncestorWhichIsA("Model")
+	end
+	return false
+end
+local recentLoose: { { any } } = {}
+State.lastCatchAt = -math.huge
+local loggedHides = 0
+local function looseNearby(part: BasePart): boolean
+	local root = getRoot()
+	local boats = workspace:FindFirstChild("FishingBoats")
+	if boats and part:IsDescendantOf(boats) then return false end
+	return root ~= nil and not part.CanCollide and not insideCharacter(part)
+		and (part.Position - root.Position).Magnitude < CFG.CATCH_EFFECT_RADIUS
+end
+local function hideLoose(part: BasePart)
+	local model = part:FindFirstAncestorWhichIsA("Model")
+	local target: Instance = part
+	if model and model ~= workspace and not insideCharacter(model) and #model:GetDescendants() <= 80 then
+		target = model
+	end
+	hideVisualTree(target)
+	if loggedHides < 8 then
+		loggedHides += 1
+		print("[DagonHub] Hid catch effect: " .. target:GetFullName())
+	end
+end
+local function hidePopup(label: Instance)
+	if not State.hideCatchPopups or not label.Parent then return end
+	local t = getText(label)
+	if not t or not containsAny(normalize(t), CFG.CATCH_POPUP_WORDS) then return end
+	local root = popupRoot(label)
+	if not root then return end
+	State.lastCatchAt = os.clock()
+	hideVisualTree(root)
+	local anchor = root.Parent
+	if root:IsA("BillboardGui") then
+		local adornee = (root :: BillboardGui).Adornee
+		anchor = adornee or anchor
+	end
+	if anchor and anchor:IsDescendantOf(workspace) then
+		local holder: Instance = anchor
+		if anchor:IsA("Attachment") and anchor.Parent then holder = anchor.Parent end
+		local model = holder:FindFirstAncestorWhichIsA("Model")
+		if model and model ~= workspace and not insideCharacter(model) and #model:GetDescendants() <= 80 then
+			holder = model
+		end
+		if not insideCharacter(holder) and #holder:GetDescendants() <= 80 then
+			hideVisualTree(holder)
+		end
+	end
+	if loggedHides < 8 then
+		loggedHides += 1
+		print("[DagonHub] Hid catch popup: " .. root:GetFullName())
+	end
+	for _, entry in recentLoose do
+		if os.clock() - entry[2] < 1.5 and entry[1].Parent then
+			hideLoose(entry[1])
+		end
+	end
+	table.clear(recentLoose)
+end
+local function onAdded(d: Instance)
+	if d:IsA("TextLabel") then
+		task.defer(hidePopup, d)
+		task.delay(0.15, hidePopup, d)
+	elseif d:IsA("BasePart") and d:IsDescendantOf(workspace) then
+		task.defer(function()
+			if not d.Parent or not looseNearby(d) then return end
+			if os.clock() - State.lastCatchAt < 2.5 then
+				hideLoose(d)
+			else
+				table.insert(recentLoose, { d, os.clock() })
+				if #recentLoose > 40 then table.remove(recentLoose, 1) end
+			end
+		end)
+	end
+end
+local function setHideCatchPopups(on: boolean)
+	State.hideCatchPopups = on
+	for _, c in popupConnections do c:Disconnect() end
+	table.clear(popupConnections)
+	if on then
+		table.insert(popupConnections, PlayerGui.DescendantAdded:Connect(onAdded))
+		table.insert(popupConnections, workspace.DescendantAdded:Connect(onAdded))
+		for _, d in PlayerGui:GetDescendants() do
+			if d:IsA("TextLabel") then hidePopup(d) end
+		end
+	end
+end
+createToggle("Hide catch popups", "Hides 'You caught x1 ...' popups and the item that flies out", false, function(on)
+	setHideCatchPopups(on)
+end)
+createToggle("Black screen", "Fully black + stops drawing 3D - max FPS for AFK farming", false, function(on)
+	setBlackScreen(on)
+end)
+local battleStore: { [Instance]: { [string]: any } } = {}
+task.spawn(function()
+	while State.alive and screenGui.Parent do
+		local hide = State.reduceLag and State.phase == "Fishing" and not State.raidActive
+		if hide then
+			for _, name in CFG.LAG_HIDE_GUIS do
+				local g = PlayerGui:FindFirstChild(name)
+				if g and g:IsA("ScreenGui") then
+					setPropIn(battleStore, g, "Enabled", false)
+				end
+			end
+		elseif next(battleStore) then
+			restoreAll(battleStore)
+		end
+		task.wait(0.5)
+	end
+end)
+function restoreGraphics()
+	restoreAll(battleStore)
+	setHideCatchPopups(false)
+	if State.reduceLag then
+		State.reduceLag = false
+		setReduceLag(false)
+	end
+	if State.hidePlayers then
+		setHidePlayers(false)
+	end
+	setBlackScreen(false)
+end
+State.showRewards = true
+local rewardStroke = stroke(Theme.Line, 1, 0)
+local rewardPanel = create("Frame", {
+	Name = "DagonRewards",
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0.16, 0),
+	Size = UDim2.fromOffset(240, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundColor3 = Theme.Bg,
+	BackgroundTransparency = 0.04,
+	Visible = false,
+	ZIndex = 5,
+	Parent = screenGui,
+}, {
+	corner(14),
+	rewardStroke,
+	create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 3) }),
+	create("UIPadding", {
+		PaddingTop = UDim.new(0, 9),
+		PaddingBottom = UDim.new(0, 9),
+		PaddingLeft = UDim.new(0, 12),
+		PaddingRight = UDim.new(0, 12),
+	}),
+}) :: Frame
+local rewardScale = create("UIScale", { Parent = rewardPanel }) :: UIScale
+text({
+	Text = "DAGON REWARDS",
+	Font = FONT_BOLD,
+	TextSize = 11,
+	TextColor3 = Theme.Sub,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Size = UDim2.new(1, 0, 0, 14),
+	LayoutOrder = 1,
+	Parent = rewardPanel,
+})
+local rewardStatus = text({
+	Text = "",
+	TextSize = 10,
+	TextColor3 = Theme.Dim,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Size = UDim2.new(1, 0, 0, 14),
+	LayoutOrder = 2,
+	Parent = rewardPanel,
+})
+local rewardList = create("Frame", {
+	Size = UDim2.new(1, 0, 0, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundTransparency = 1,
+	LayoutOrder = 3,
+	Parent = rewardPanel,
+}, {
+	create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) }),
+}) :: Frame
+local rewardFooter = text({
+	Text = "",
+	TextSize = 10,
+	TextColor3 = Theme.Dim,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	Size = UDim2.new(1, 0, 0, 13),
+	LayoutOrder = 4,
+	Parent = rewardPanel,
+})
+local current: { [string]: number } = {}
+local currentOrder: { string } = {}
+local displayNames: { [string]: string } = {}
+local sessionTotals: { [string]: number } = {}
+local statStart: { [string]: number }? = nil
+local statLabel: { [string]: string } = {}
+local tracking = false
+local trackUntil = 0
+local lastEndedAt = -math.huge
+local sessionDagons = 0
+local recentTexts: { [string]: number } = {}
+local loggedRemotes: { [string]: boolean } = {}
+local function addReward(name: string, amount: number?)
+	name = string.match(name, "^%s*(.-)%s*$") or name
+	if not amount or amount <= 0 or #name < 2 then return end
+	local key = normalize(name)
+	if key == "" then return end
+	if current[key] == nil then
+		current[key] = 0
+		table.insert(currentOrder, key)
+	end
+	displayNames[key] = displayNames[key] or name
+	current[key] += amount
+	sessionTotals[key] = (sessionTotals[key] or 0) + amount
+	print(("[DagonHub][Rewards] +%d %s"):format(amount, name))
+	if Builtin.onDrop then pcall(Builtin.onDrop, name, amount) end
+end
+local function parseRewardText(t: string)
+	if recentTexts[t] and os.clock() - recentTexts[t] < 1 then return end
+	recentTexts[t] = os.clock()
+	local NAME = "([%a][%w%s%(%)'%-]*)"
+	for amount, name in string.gmatch(t, "(%d[%d,]*)%s*[xX]%s+" .. NAME) do
+		addReward(name, tonumber((string.gsub(amount, ",", ""))))
+	end
+	for amount, name in string.gmatch(t, "%+(%d[%d,]*)%s+" .. NAME) do
+		addReward(name, tonumber((string.gsub(amount, ",", ""))))
+	end
+end
+local function scanArgs(v: any, depth: number)
+	if type(v) == "string" then
+		parseRewardText(v)
+	elseif type(v) == "table" and depth < 4 then
+		local name = v.name or v.item or v.itemName or v.Name or v.Item or v.reward or v.displayName
+		local amount = v.amount or v.count or v.qty or v.quantity or v.Amount or v.Count
+		if type(name) == "string" and type(amount) == "number" then
+			addReward(name, amount)
+			return
+		end
+		for _, x in v do scanArgs(x, depth + 1) end
+	end
+end
+local function shortDump(v: any, depth: number): string
+	if type(v) == "table" then
+		if depth > 2 then return "{...}" end
+		local parts = {}
+		for k, x in v do
+			table.insert(parts, tostring(k) .. "=" .. shortDump(x, depth + 1))
+			if #parts > 12 then table.insert(parts, "...") break end
+		end
+		return "{" .. table.concat(parts, ", ") .. "}"
+	end
+	return tostring(v)
+end
+do
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	if remotes then
+		for _, remote in remotes:GetDescendants() do
+			if remote:IsA("RemoteEvent") then
+				local rname = remote.Name
+				track(remote.OnClientEvent:Connect(function(...)
+					if not tracking then return end
+					local args = table.pack(...)
+					if not loggedRemotes[rname] then
+						loggedRemotes[rname] = true
+						local dump = {}
+						for i = 1, args.n do dump[i] = shortDump(args[i], 0) end
+						print(("[DagonHub][Rewards] remote %s fired during Dagon: %s"):format(
+							rname, string.sub(table.concat(dump, " | "), 1, 300)))
+					end
+					if containsAny(normalize(rname), CFG.REWARD_REMOTE_WORDS) then
+						for i = 1, args.n do scanArgs(args[i], 0) end
+					end
+				end))
+			end
+		end
+	end
+end
+local function snapshotStats(): { [string]: number }
+	local snap = {}
+	for k, v in LocalPlayer:GetAttributes() do
+		if type(v) == "number" then
+			snap["@" .. k] = v
+			statLabel["@" .. k] = k
+		end
+	end
+	for _, d in LocalPlayer:GetDescendants() do
+		if not d:IsDescendantOf(PlayerGui) then
+			if d:IsA("IntValue") or d:IsA("NumberValue") then
+				local key = d:GetFullName()
+				snap[key] = (d :: any).Value
+				statLabel[key] = d.Name
+			end
+			for k, v in d:GetAttributes() do
+				if type(v) == "number" then
+					local key = d:GetFullName() .. "@" .. k
+					snap[key] = v
+					statLabel[key] = k
+				end
+			end
+		end
+	end
+	return snap
+end
+local function whitelistName(name: string): string?
+	local n = normalize(name)
+	for _, entry in CFG.REWARD_WHITELIST do
+		if string.find(n, normalize(entry[2]), 1, true) then
+			return entry[1]
+		end
+	end
+	return nil
+end
+local function statIgnored(label: string): boolean
+	local n = normalize(label)
+	if string.find(n, "TICKET", 1, true) then return false end
+	return containsAny(n, CFG.REWARD_STAT_IGNORE)
+end
+local lastSignature = ""
+local function renderRewards(lines: { { any } })
+	local sig = ""
+	for _, l in lines do sig ..= l[1] .. l[2] .. ";" end
+	if sig == lastSignature then return end
+	lastSignature = sig
+	for _, child in rewardList:GetChildren() do
+		if child:IsA("TextLabel") or child:IsA("Frame") then child:Destroy() end
+	end
+	if #lines == 0 then
+		text({
+			Text = tracking and "Waiting for drops..." or "No tracked drops this time",
+			TextSize = 11,
+			TextColor3 = Theme.Sub,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Size = UDim2.new(1, 0, 0, 18),
+			Parent = rewardList,
+		})
+		return
+	end
+	for i, l in lines do
+		if i > 14 then break end
+		local line = create("Frame", {
+			Size = UDim2.new(1, 0, 0, 16),
+			BackgroundTransparency = 1,
+			LayoutOrder = i,
+			Parent = rewardList,
+		})
+		text({ Text = l[1], TextSize = 12, Size = UDim2.new(1, -60, 1, 0), Parent = line })
+		text({
+			Text = "+" .. l[2],
+			Font = FONT_MONO,
+			TextSize = 12,
+			TextColor3 = Theme.Accent,
+			TextXAlignment = Enum.TextXAlignment.Right,
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, 0, 0, 0),
+			Size = UDim2.new(0, 60, 1, 0),
+			Parent = line,
+		})
+	end
+end
+local function formatNumber(n: number): string
+	local s = tostring(math.floor(n))
+	local formatted = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+	return (formatted:gsub("^,", ""))
+end
+task.spawn(function()
+	while State.alive and screenGui.Parent do
+		local fighting = State.phase == "Fighting" and not State.raidActive and State.farmEnabled
+		if fighting and not tracking then
+			tracking = true
+			table.clear(current)
+			table.clear(currentOrder)
+			statStart = snapshotStats()
+			rewardScale.Scale = 0.85
+			tween(rewardScale, 0.35, { Scale = 1 }, Enum.EasingStyle.Back)
+		end
+		if tracking and fighting then
+			trackUntil = os.clock() + CFG.REWARD_TAIL_SECONDS
+		end
+		if tracking and not fighting and os.clock() > trackUntil then
+			tracking = false
+			lastEndedAt = os.clock()
+			sessionDagons += 1
+			local parts = {}
+			for _, key in currentOrder do
+				table.insert(parts, ("+%d %s"):format(current[key], displayNames[key]))
+			end
+			print(("[DagonHub][Rewards] Dagon #%d done: %s"):format(sessionDagons,
+				#parts > 0 and table.concat(parts, ", ") or "nothing detected"))
+			if Builtin.onDagonDone then
+				local list = {}
+				for _, key in currentOrder do
+					table.insert(list, { name = displayNames[key], amount = current[key] })
+				end
+				task.spawn(pcall, Builtin.onDagonDone, sessionDagons, list)
+			end
+		end
+		local show = State.showRewards and (tracking or os.clock() - lastEndedAt < CFG.REWARD_SHOW_SECONDS)
+		rewardPanel.Visible = show
+		if show then
+			local announced: { [string]: number } = {}
+			for _, key in currentOrder do
+				local shown = whitelistName(displayNames[key])
+				if shown then announced[shown] = (announced[shown] or 0) + current[key] end
+			end
+			local fromStats: { [string]: number } = {}
+			if statStart then
+				local now = snapshotStats()
+				for key, startValue in statStart :: { [string]: number } do
+					local value = now[key]
+					if value and value > startValue then
+						local shown = whitelistName(statLabel[key] or key)
+						if shown then fromStats[shown] = (fromStats[shown] or 0) + (value - startValue) end
+					end
+				end
+			end
+			local lines: { { any } } = {}
+			for _, entry in CFG.REWARD_WHITELIST do
+				local amount = announced[entry[1]] or fromStats[entry[1]]
+				if amount and amount > 0 then
+					table.insert(lines, { entry[1], formatNumber(amount) })
+				end
+			end
+			renderRewards(lines)
+			if tracking then
+				rewardStatus.Text = State.phase == "Fighting" and "Fighting Dagon..." or "Collecting rewards..."
+			else
+				rewardStatus.Text = ("Last Dagon - %ds ago"):format(math.floor(os.clock() - lastEndedAt))
+			end
+			rewardFooter.Text = ("Session: %d Dagon%s"):format(sessionDagons, sessionDagons == 1 and "" or "s")
+		end
+		task.wait(1)
+	end
+end)
+sectionHeader("Overlays")
+createToggle("Dagon rewards popup", "Shows tickets/rerolls/potions from each Dagon, mid-screen", true, function(on)
+	State.showRewards = on
+end)
+end
+buildExtras()
+content = miscPage
+sectionHeader("Tools")
+local toolsRow = buttonRow()
+local scanButton = createButton(toolsRow, "Scan (prints to F9)", false, UDim2.fromScale(1, 0))
+withHint(scanButton, "Prints what the script can find on screen and in the world")
+sectionHeader("Info")
+infoLine("Button clicks").Text = clickMethodName()
+infoLine("Anti-AFK method").Text = antiAfkMethod()
+infoLine("Hide/show menu").Text = TOGGLE_MENU_KEY.Name
+content = raidPage
+sectionHeader("Raid status")
+local raidCard = create("Frame", {
+	Size = UDim2.new(1, 0, 0, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundColor3 = Theme.Row,
+	LayoutOrder = nextOrder(),
+	Parent = content,
+}, {
+	corner(4),
+	create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) }),
+	create("UIPadding", {
+		PaddingTop = UDim.new(0, 7),
+		PaddingBottom = UDim.new(0, 7),
+		PaddingLeft = UDim.new(0, 10),
+		PaddingRight = UDim.new(0, 10),
+	}),
+}) :: Frame
+local raidWindowLabel = text({
+	Text = "Raids: closed",
+	Font = FONT_BOLD,
+	TextSize = 12,
+	Size = UDim2.new(1, 0, 0, 18),
+	LayoutOrder = 1,
+	Parent = raidCard,
+})
+local raidNowLabel = text({
+	Text = "Idle",
+	TextSize = 11,
+	TextColor3 = Theme.SubText,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	Size = UDim2.new(1, 0, 0, 14),
+	LayoutOrder = 3,
+	Parent = raidCard,
+})
+local raidListLabel = text({
+	Text = "Raids: open the Worlds menu or press Scan raids",
+	TextSize = 11,
+	TextColor3 = Theme.SubText,
+	TextWrapped = true,
+	AutomaticSize = Enum.AutomaticSize.Y,
+	Size = UDim2.new(1, 0, 0, 14),
+	LayoutOrder = 4,
+	Parent = raidCard,
+})
+local raidTimerLabel = text({
+	Text = "Timer: not seen yet",
+	Font = FONT_MONO,
+	TextSize = 11,
+	TextColor3 = Theme.Accent,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	Size = UDim2.new(1, 0, 0, 15),
+	LayoutOrder = 2,
+	Parent = raidCard,
+})
+local raidSignalLabel = text({
+	Text = "Last signal: none yet",
+	TextSize = 10,
+	TextColor3 = Theme.SubText,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	Size = UDim2.new(1, 0, 0, 13),
+	LayoutOrder = 5,
+	Parent = raidCard,
+})
+sectionHeader("Automation")
+createToggle("Auto fight boss", "In a raid world: teleport to its boss and keep fighting it", false, function(on)
+	State.autoFightBoss = on
+	if not on and State.raidActive and string.sub(State.raidCurrent, 1, 5) == "Boss:" then
+		State.raidStop = true
+	end
+end)
+createToggle("Auto raids", "Runs every raid each time they open", false, function(on)
+	State.raidsEnabled = on
+	if not on then State.raidStop = true end
+end)
+createToggle("Nightmare mode", "Picks Nightmare before every fight", true, function(on)
+	State.raidNightmare = on
+end)
+createToggle("Log raid signals", "Debug: prints raid changes to F9/log (costs FPS)", false, function(on)
+	State.raidLogSignals = on
+end)
+local raidButtons = create("Frame", {
+	Size = UDim2.new(1, 0, 0, 26),
+	BackgroundTransparency = 1,
+	LayoutOrder = nextOrder(),
+	Parent = content,
+}, {
+	create("UIListLayout", {
+		FillDirection = Enum.FillDirection.Horizontal,
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		Padding = UDim.new(0, 8),
+	}),
+}) :: Frame
+local runRaidsButton  = createButton(raidButtons, "Run raids now", true, UDim2.new(0.5, -2, 1, 0))
+local scanRaidsButton = createButton(raidButtons, "Scan raids", false, UDim2.new(0.5, -2, 1, 0))
+withHint(runRaidsButton, "Run every raid once right now (ignores the timer)")
+withHint(scanRaidsButton, "Prints raid worlds, timer and boss info to F9")
+local learnRow = create("Frame", {
+	Size = UDim2.new(1, 0, 0, 26),
+	BackgroundTransparency = 1,
+	LayoutOrder = nextOrder(),
+	Parent = content,
+}) :: Frame
+local learnButton = createButton(learnRow, "Re-learn raid spots", false, UDim2.fromScale(1, 0))
+withHint(learnButton, "Visit each raid once to save its position and boss")
+track(learnButton.MouseButton1Click:Connect(function()
+	if State.raidActive then return end
+	task.spawn(learnRaidSpots, true)
+end))
+track(runRaidsButton.MouseButton1Click:Connect(function()
+	if State.raidActive then
+		State.raidStop = true
+		setStatus("Stopping raids...")
+		return
+	end
+	task.spawn(function()
+		State.raidOpenedAt = os.clock()
+		runRaids(true)
+	end)
+end))
+local raidScanBusy = false
+track(scanRaidsButton.MouseButton1Click:Connect(function()
+	if raidScanBusy then return end
+	raidScanBusy = true
+	task.spawn(function()
+		local ok, err = pcall(printRaidScan)
+		if not ok then warn("[DagonHub] Raid scan failed: " .. tostring(err)) end
+		raidListLabel.Text = "Raids: " .. raidNames()
+		setStatus("Raid scan done - see F9")
+		raidScanBusy = false
+	end)
+end))
+task.spawn(function()
+	local lastListRefresh = -math.huge
+	while State.alive and screenGui.Parent do
+		local function clock(secs: number): string
+			secs = math.max(0, math.floor(secs))
+			if secs >= 3600 then
+				return ("%d:%02d:%02d"):format(math.floor(secs / 3600), math.floor(secs / 60) % 60, secs % 60)
+			end
+			return ("%d:%02d"):format(math.floor(secs / 60), secs % 60)
+		end
+		local timerKind, timerLeft, timerText = Builtin.raidTimer()
+		if State.raidWindowOpen then
+			raidWindowLabel.Text = "Raids open"
+			raidWindowLabel.TextColor3 = Theme.Accent
+		elseif timerKind == "opens" then
+			raidWindowLabel.Text = "Raids closed"
+			raidWindowLabel.TextColor3 = Theme.Text
+		else
+			raidWindowLabel.Text = "Raids closed - waiting for signal"
+			raidWindowLabel.TextColor3 = Theme.Text
+		end
+		if timerKind then
+			raidTimerLabel.Text = ("%s %s"):format(
+				timerKind == "ends" and "Ends in" or "Opens in", clock(timerLeft :: number))
+		elseif timerText ~= "" then
+			raidTimerLabel.Text = "Timer: " .. timerText
+		end
+		if State.raidActive then
+			raidNowLabel.Text = "Running: " .. (State.raidCurrent ~= "" and State.raidCurrent or "starting...")
+		elseif State.raidsDoneThisWindow and State.raidWindowOpen then
+			raidNowLabel.Text = "All raids done this window"
+		else
+			raidNowLabel.Text = ("Raids done: %d - saved spots: %d"):format(
+				State.raidsCompleted, State.raidSpotsCount)
+		end
+		runRaidsButton.Text = State.raidActive and "Stop raids" or "Run raids now"
+		raidSignalLabel.Text = "Last signal: " .. State.raidLastSignal
+		if os.clock() - lastListRefresh > 15 and not State.raidActive then
+			lastListRefresh = os.clock()
+			local names = raidNames()
+			if names ~= "none found" then
+				raidListLabel.Text = "Raids: " .. names
+			end
+		end
+		task.wait(0.5)
+	end
+end)
+local function buildConfigTab()
+	local env = getfenv() :: any
+	local Http = game:GetService("HttpService")
+	local TeleportService = game:GetService("TeleportService")
+	local CONFIG_DIR = "DagonHub/configs"
+	local AUTOLOAD_PATH = "DagonHub/autoload.txt"
+	local SCRIPT_COPY = "DagonHub/DagonFarmHub.lua"
+	local function canFiles(): boolean
+		return type(env.writefile) == "function" and type(env.readfile) == "function" and type(env.isfile) == "function"
+	end
+	local function ensureDir()
+		pcall(function()
+			if type(env.isfolder) == "function" and not env.isfolder(CONFIG_DIR) then
+				env.makefolder(CONFIG_DIR)
+			end
+		end)
+	end
+	local function cleanName(n: string): string
+		n = string.gsub(n or "", "[^%w%s%-_]", "")
+		n = string.gsub(n, "^%s+", "")
+		return (string.gsub(n, "%s+$", ""))
+	end
+	local function collect()
+		local data = { toggles = {}, attackDelay = State.attackDelay }
+		for name, t in toggleRegistry do data.toggles[name] = t.get() end
+		return data
+	end
+	local function apply(data: any)
+		if type(data) ~= "table" then return end
+		if type(data.attackDelay) == "number" then setDelay(data.attackDelay) end
+		local master: boolean? = nil
+		for _, name in toggleOrder do
+			local v = type(data.toggles) == "table" and data.toggles[name]
+			if type(v) == "boolean" and toggleRegistry[name] then
+				if name == "Master Farm" then master = v else toggleRegistry[name].set(v) end
+			end
+		end
+		if master ~= nil then toggleRegistry["Master Farm"].set(master) end -- last, after everything else
+	end
+	local function listConfigs(): { string }
+		local names = {}
+		if type(env.listfiles) == "function" then
+			pcall(function()
+				for _, path in env.listfiles(CONFIG_DIR) do
+					local n = string.match(tostring(path), "([^/\\]+)%.json$")
+					if n then table.insert(names, n) end
+				end
+			end)
+		end
+		table.sort(names)
+		return names
+	end
+	local function configPath(name: string): string
+		return CONFIG_DIR .. "/" .. name .. ".json"
+	end
+	local function saveConfig(name: string): boolean
+		if not canFiles() then return false end
+		ensureDir()
+		return (pcall(env.writefile, configPath(name), Http:JSONEncode(collect())))
+	end
+	local function loadConfig(name: string): boolean
+		if not canFiles() then return false end
+		local ok, data = pcall(function()
+			if not env.isfile(configPath(name)) then return nil end
+			return Http:JSONDecode(env.readfile(configPath(name)))
+		end)
+		if not ok or not data then return false end
+		apply(data)
+		return true
+	end
+	local function getAutoload(): string
+		if not canFiles() then return "" end
+		local ok, v = pcall(function()
+			return env.isfile(AUTOLOAD_PATH) and env.readfile(AUTOLOAD_PATH) or ""
+		end)
+		return ok and v or ""
+	end
+	content = configPage
+	sectionHeader("Configs")
+	local nameRow = create("Frame", {
+		Size = UDim2.new(1, 0, 0, 26),
+		BackgroundColor3 = Theme.Row,
+		LayoutOrder = nextOrder(),
+		Parent = content,
+	}, { corner(4) })
+	local nameBox = create("TextBox", {
+		Text = "",
+		PlaceholderText = "config name",
+		PlaceholderColor3 = Theme.Dim,
+		Font = FONT,
+		TextSize = 12,
+		TextColor3 = Theme.Text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		ClearTextOnFocus = false,
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(10, 0),
+		Size = UDim2.new(1, -20, 1, 0),
+		Parent = nameRow,
+	}) :: TextBox
+	local row1 = buttonRow()
+	local saveB = createButton(row1, "Save", true, UDim2.new(1 / 3, -3, 0, 0))
+	local loadB = createButton(row1, "Load", false, UDim2.new(1 / 3, -3, 0, 0))
+	local delB = createButton(row1, "Delete", false, UDim2.new(1 / 3, -2, 0, 0))
+	local row2 = buttonRow()
+	local autoB = createButton(row2, "Set as autoload", false, UDim2.new(0.5, -2, 0, 0))
+	local clearB = createButton(row2, "Clear autoload", false, UDim2.new(0.5, -2, 0, 0))
+	withHint(saveB, "Save all current toggles + attack delay under this name")
+	withHint(autoB, "Load this config automatically every time the script starts")
+	local autoLabel = infoLine("Autoload")
+	sectionHeader("Saved configs")
+	local listHolder = create("Frame", {
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+		LayoutOrder = nextOrder(),
+		Parent = content,
+	}, { create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 2) }) }) :: Frame
+	local function refresh()
+		for _, c in listHolder:GetChildren() do
+			if c:IsA("GuiObject") then c:Destroy() end
+		end
+		local auto = getAutoload()
+		autoLabel.Text = auto ~= "" and auto or "none"
+		local names = listConfigs()
+		if #names == 0 then
+			text({ Text = "none yet", TextSize = 11, TextColor3 = Theme.Dim, Size = UDim2.new(1, 0, 0, 18), Parent = listHolder })
+		end
+		for i, n in names do
+			local b = create("TextButton", {
+				Text = n .. (n == auto and "   - autoload" or ""),
+				Font = FONT,
+				TextSize = 11,
+				TextColor3 = n == auto and Theme.Accent or Theme.Sub,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				AutoButtonColor = false,
+				BackgroundColor3 = Theme.Row,
+				Size = UDim2.new(1, 0, 0, 22),
+				LayoutOrder = i,
+				Parent = listHolder,
+			}, { corner(4), create("UIPadding", { PaddingLeft = UDim.new(0, 10) }) }) :: TextButton
+			hover(b, Theme.Row, Theme.RowHover)
+			track(b.MouseButton1Click:Connect(function() nameBox.Text = n end))
+		end
+	end
+	local function currentName(): string?
+		local n = cleanName(nameBox.Text)
+		if n == "" then
+			setStatus("Type a config name first")
+			return nil
+		end
+		return n
+	end
+	track(saveB.MouseButton1Click:Connect(function()
+		local n = currentName()
+		if not n then return end
+		setStatus(saveConfig(n) and ("Saved config: " .. n) or "Couldn't save (no file access)")
+		refresh()
+	end))
+	track(loadB.MouseButton1Click:Connect(function()
+		local n = currentName()
+		if not n then return end
+		setStatus(loadConfig(n) and ("Loaded config: " .. n) or ("No config named " .. n))
+	end))
+	track(delB.MouseButton1Click:Connect(function()
+		local n = currentName()
+		if not n then return end
+		if type(env.delfile) == "function" then pcall(env.delfile, configPath(n)) end
+		if getAutoload() == n then pcall(env.writefile, AUTOLOAD_PATH, "") end
+		setStatus("Deleted config: " .. n)
+		refresh()
+	end))
+	track(autoB.MouseButton1Click:Connect(function()
+		local n = currentName()
+		if not n then return end
+		if not (canFiles() and env.isfile(configPath(n))) then saveConfig(n) end
+		pcall(env.writefile, AUTOLOAD_PATH, n)
+		setStatus("Autoload: " .. n)
+		refresh()
+	end))
+	track(clearB.MouseButton1Click:Connect(function()
+		pcall(env.writefile, AUTOLOAD_PATH, "")
+		setStatus("Autoload cleared")
+		refresh()
+	end))
+	sectionHeader("Server")
+	State.rerunOnTeleport = true
+	State.autoRejoin = true
+	local queue = env.queue_on_teleport or env.queueonteleport
+		or (type(env.syn) == "table" and env.syn.queue_on_teleport) or nil
+	local scriptUrl = type(env.getgenv) == "function" and env.getgenv().KatHubURL or nil
+	local QUEUE_CODE = if type(scriptUrl) == "string" and scriptUrl ~= ""
+		then ('if game.PlaceId == %d then getgenv().KatHubURL = %q pcall(function() loadstring(game:HttpGet(%q))() end) end')
+			:format(game.PlaceId, scriptUrl, scriptUrl)
+		else ('if game.PlaceId == %d then pcall(function() loadstring(readfile("%s"))() end) end')
+			:format(game.PlaceId, SCRIPT_COPY)
+	local queued = false
+	local function queueRerun()
+		if queued or not State.rerunOnTeleport then return end
+		if not queue then
+			warnThrottled("rerun", "Re-run after teleport: this executor has no queue_on_teleport")
+			return
+		end
+		if not scriptUrl and not (canFiles() and env.isfile(SCRIPT_COPY)) then
+			warnThrottled("rerun", "Re-run after teleport: script copy missing (workspace/" .. SCRIPT_COPY .. ")")
+			return
+		end
+		queued = pcall(queue, QUEUE_CODE)
+		if queued then print("[DagonHub] Will re-run automatically after the next teleport") end
+	end
+	track(LocalPlayer.OnTeleport:Connect(function(state)
+		if state == Enum.TeleportState.Started or state == Enum.TeleportState.InProgress then
+			queueRerun()
+		end
+	end))
+	local rejoining = false
+	local function tryRejoin(reason: string)
+		if rejoining or not State.autoRejoin then return end
+		rejoining = true
+		print("[DagonHub] Disconnected (" .. reason .. ") - rejoining this same server")
+		queueRerun()
+		for attempt = 1, 30 do
+			local ok, err = pcall(function()
+				TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+			end)
+			if not ok then
+				warn(("[DagonHub] Rejoin try %d failed: %s"):format(attempt, tostring(err)))
+			end
+			task.wait(10)
+		end
+		warn("[DagonHub] Couldn't rejoin this server (it may have shut down). Not joining a public server.")
+		rejoining = false
+	end
+	track(GuiService.ErrorMessageChanged:Connect(function(msg)
+		if msg and msg ~= "" then tryRejoin(msg) end
+	end))
+	pcall(function()
+		local prompt = game:GetService("CoreGui"):FindFirstChild("RobloxPromptGui")
+		local overlay = prompt and prompt:FindFirstChild("promptOverlay")
+		if overlay then
+			track(overlay.ChildAdded:Connect(function(child)
+				if child.Name == "ErrorPrompt" then tryRejoin("error prompt") end
+			end))
+		end
+	end)
+	createToggle("Re-run after teleport", "Runs this script again when the game moves you to a new server", true, function(on)
+		State.rerunOnTeleport = on
+		if on then queueRerun() end
+	end)
+	createToggle("Auto-rejoin same server", "If you get disconnected, rejoin this exact server - never a public one", true, function(on)
+		State.autoRejoin = on
+	end)
+	infoLine("This server").Text = game.PrivateServerId ~= "" and "private" or "public"
+	infoLine("Re-run support").Text = queue and "yes" or "no"
+	queueRerun()
+	sectionHeader("Boats")
+	local BOAT_WORDS = { "BOAT", "SHIP", "VESSEL", "RAFT", "YACHT", "SAIL", "LAUNCH", "MOOR", "DOCK", "TRAVEL" }
+	local function boatHit(s: string): boolean
+		local u = string.upper(s)
+		for _, w in BOAT_WORDS do
+			if string.find(u, w, 1, true) then return true end
+		end
+		return false
+	end
+	local function dump(v: any, depth: number?): string
+		depth = depth or 0
+		if type(v) == "table" then
+			if (depth :: number) > 2 then return "{...}" end
+			local parts = {}
+			for k, x in v do
+				table.insert(parts, tostring(k) .. "=" .. dump(x, (depth :: number) + 1))
+				if #parts > 30 then table.insert(parts, "...") break end
+			end
+			return "{" .. table.concat(parts, ", ") .. "}"
+		elseif typeof(v) == "Instance" then
+			return v:GetFullName()
+		end
+		return tostring(v)
+	end
+	local boatRow = buttonRow()
+	local boatScanB = createButton(boatRow, "Scan boats (to log)", false, UDim2.fromScale(1, 0))
+	withHint(boatScanB, "Writes boat types, stats, launch points and owned boats to the log")
+	track(boatScanB.MouseButton1Click:Connect(function()
+		task.spawn(function()
+			local function p(...) print("[DagonHub][Boats]", ...) end
+			p("============ BOAT SCAN ============")
+			local assets = ReplicatedStorage:FindFirstChild("FishingAssets")
+			local boats = assets and assets:FindFirstChild("Boats")
+			if boats then
+				for _, b in boats:GetChildren() do
+					local attrs = {}
+					for k, v in b:GetAttributes() do table.insert(attrs, k .. "=" .. tostring(v)) end
+					p(("TYPE %s  %s"):format(b.Name, table.concat(attrs, ", ")))
+				end
+			end
+			local launches = workspace:FindFirstChild("BoatLaunches")
+			if launches then
+				for _, d in launches:GetDescendants() do
+					local extra = ""
+					if d:IsA("ProximityPrompt") then
+						extra = (" action=%q object=%q key=%s hold=%.1f"):format(d.ActionText, d.ObjectText, d.KeyboardKeyCode.Name, d.HoldDuration)
+					elseif d:IsA("BasePart") then
+						extra = " at " .. tostring(d.Position)
+					end
+					local attrs = {}
+					for k, v in d:GetAttributes() do table.insert(attrs, k .. "=" .. tostring(v)) end
+					p(("LAUNCH %s [%s]%s %s"):format(d:GetFullName(), d.ClassName, extra, table.concat(attrs, ", ")))
+				end
+			end
+			local live = workspace:FindFirstChild("FishingBoats")
+			if live then
+				for _, b in live:GetChildren() do
+					local attrs = {}
+					for k, v in b:GetAttributes() do table.insert(attrs, k .. "=" .. tostring(v)) end
+					p(("SPAWNED %s [%s] %s"):format(b:GetFullName(), b.ClassName, table.concat(attrs, ", ")))
+				end
+			end
+			local modules = ReplicatedStorage:FindFirstChild("ModuleScripts")
+			if modules then
+				for _, m in modules:GetChildren() do
+					if m:IsA("ModuleScript") and (boatHit(m.Name) or string.find(string.upper(m.Name), "FISH", 1, true)) then
+						local ok, data = pcall(require, m)
+						if ok and type(data) == "table" then
+							local found = 0
+							for k, v in data do
+								if boatHit(tostring(k)) or (type(v) == "table" and type(k) == "string" and string.find(k, "boat_", 1, true)) then
+									found += 1
+									if found <= 20 then p(("MODULE %s.%s = %s"):format(m.Name, tostring(k), dump(v))) end
+								end
+							end
+							if boatHit(m.Name) and found == 0 then
+								p(("MODULE %s = %s"):format(m.Name, string.sub(dump(data), 1, 600)))
+							end
+						else
+							p(("MODULE %s (could not read: %s)"):format(m.Name, tostring(data)))
+						end
+					end
+				end
+			end
+			for _, d in LocalPlayer:GetDescendants() do
+				if not d:IsDescendantOf(PlayerGui) then
+					if boatHit(d.Name) and d:IsA("ValueBase") then
+						p(("YOUR %s = %s"):format(d:GetFullName(), tostring((d :: any).Value)))
+					end
+					for k, v in d:GetAttributes() do
+						if boatHit(k) then p(("YOUR %s@%s = %s"):format(d:GetFullName(), k, tostring(v))) end
+					end
+				end
+			end
+			for k, v in LocalPlayer:GetAttributes() do
+				if boatHit(k) then p(("YOUR @%s = %s"):format(k, tostring(v))) end
+			end
+			p("===================================")
+			setStatus("Boat scan done - say 'check the log'")
+		end)
+	end))
+	State.recordBoats = false
+	local hooked = false
+	local function startRecorder()
+		if hooked then return end
+		local hookmeta = env.hookmetamethod
+		local getnc = env.getnamecallmethod
+		local checkcaller = env.checkcaller
+		if type(hookmeta) ~= "function" or type(getnc) ~= "function" then
+			warn("[DagonHub] Recorder: this executor can't watch remote calls (no hookmetamethod)")
+			return
+		end
+		hooked = true
+		local original
+		original = hookmeta(game, "__namecall", function(self, ...)
+			if State.recordBoats and not (checkcaller and checkcaller()) then
+				local ok, method = pcall(getnc)
+				if ok and (method == "FireServer" or method == "InvokeServer") then
+					local isRemote, name = pcall(function() return self.Name end)
+					if isRemote and type(name) == "string" then
+						local args = table.pack(...)
+						task.spawn(function()
+							print(("[DagonHub][BoatRec] %s:%s(%s)"):format(name, method, dump(args)))
+						end)
+					end
+				end
+			end
+			return original(self, ...)
+		end)
+		print("[DagonHub] Recorder ready")
+	end
+	local ProximityPromptService = game:GetService("ProximityPromptService")
+	track(ProximityPromptService.PromptTriggered:Connect(function(prompt)
+		if State.recordBoats then
+			print(("[DagonHub][BoatRec] PROMPT %s action=%q object=%q"):format(prompt:GetFullName(), prompt.ActionText, prompt.ObjectText))
+		end
+	end))
+	local liveBoats = workspace:FindFirstChild("FishingBoats")
+	if liveBoats then
+		track(liveBoats.ChildAdded:Connect(function(b)
+			if State.recordBoats then
+				task.wait(0.5)
+				local attrs = {}
+				for k, v in b:GetAttributes() do table.insert(attrs, k .. "=" .. tostring(v)) end
+				local seats = {}
+				for _, d in b:GetDescendants() do
+					if d:IsA("Seat") or d:IsA("VehicleSeat") then table.insert(seats, d.Name .. "[" .. d.ClassName .. "]") end
+				end
+				print(("[DagonHub][BoatRec] BOAT SPAWNED %s %s seats: %s"):format(b:GetFullName(), table.concat(attrs, ", "), table.concat(seats, ", ")))
+			end
+		end))
+	end
+	local function watchSeat(character: Model)
+		local humanoid = character:WaitForChild("Humanoid", 10) :: Humanoid?
+		if humanoid then
+			track(humanoid.Seated:Connect(function(active, seat)
+				if State.recordBoats then
+					print(("[DagonHub][BoatRec] SEATED=%s %s"):format(tostring(active), seat and seat:GetFullName() or ""))
+				end
+			end))
+		end
+	end
+	if LocalPlayer.Character then task.spawn(watchSeat, LocalPlayer.Character) end
+	track(LocalPlayer.CharacterAdded:Connect(watchSeat))
+	createToggle("Record boat actions", "Debug: logs what happens while YOU spawn/ride a boat once", false, function(on)
+		State.recordBoats = on
+		if on then
+			startRecorder()
+			setStatus("Recording - use a boat once, then 'check the log'")
+		end
+	end)
+	refresh()
+	applyAutoload = function()
+		local n = getAutoload()
+		if n ~= "" then
+			if loadConfig(n) then
+				print("[DagonHub] Autoloaded config: " .. n)
+				setStatus("Autoloaded config: " .. n)
+			else
+				warn("[DagonHub] Autoload config not found: " .. n)
+			end
+		end
+	end
+end
+local function buildWebhook()
+	local env = getfenv() :: any
+	local Http = game:GetService("HttpService")
+	local URL_PATH = "DagonHub/webhook.txt"
+	local requestFn = env.request or env.http_request
+		or (type(env.syn) == "table" and env.syn.request)
+		or (type(env.http) == "table" and env.http.request)
+	local webhookUrl = ""
+	pcall(function()
+		if type(env.isfile) == "function" and env.isfile(URL_PATH) then
+			webhookUrl = string.gsub(env.readfile(URL_PATH), "%s", "")
+		end
+	end)
+	local queue: { any } = {}
+	local function send(embed: any)
+		if webhookUrl == "" or not string.find(webhookUrl, "^https://") then return end
+		embed.footer = embed.footer or { text = "KatHub - " .. LocalPlayer.Name }
+		embed.timestamp = DateTime.now():ToIsoDate()
+		table.insert(queue, embed)
+	end
+	task.spawn(function()
+		while State.alive ~= false do
+			local embed = table.remove(queue, 1)
+			if embed then
+				if type(requestFn) ~= "function" then
+					warn("[DagonHub][Webhook] Your executor has no request() function - can't send webhooks")
+					table.clear(queue)
+				else
+					local ok, res = pcall(requestFn, {
+						Url = webhookUrl,
+						Method = "POST",
+						Headers = { ["Content-Type"] = "application/json" },
+						Body = Http:JSONEncode({ username = "KatHub", embeds = { embed } }),
+					})
+					local code = ok and type(res) == "table" and tonumber(res.StatusCode) or nil
+					if not ok or (code and code >= 300) then
+						warn("[DagonHub][Webhook] Send failed: " .. (if ok then "HTTP " .. tostring(code) else tostring(res)))
+					else
+						print("[DagonHub][Webhook] Sent: " .. tostring(embed.title))
+					end
+				end
+				task.wait(0.5)
+			else
+				task.wait(0.1)
+			end
+		end
+	end)
+	content = configPage
+	sectionHeader("Discord webhook")
+	local urlRow = create("Frame", {
+		Size = UDim2.new(1, 0, 0, 26),
+		BackgroundColor3 = Theme.Row,
+		LayoutOrder = nextOrder(),
+		Parent = content,
+	}, { corner(4) })
+	local urlBox = create("TextBox", {
+		Text = webhookUrl,
+		PlaceholderText = "paste Discord webhook URL",
+		PlaceholderColor3 = Theme.Dim,
+		Font = FONT,
+		TextSize = 11,
+		TextColor3 = Theme.Text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ClearTextOnFocus = false,
+		BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(10, 0),
+		Size = UDim2.new(1, -20, 1, 0),
+		Parent = urlRow,
+	}) :: TextBox
+	withHint(urlBox, "Discord: channel settings > Integrations > Webhooks > Copy URL")
+	track(urlBox.FocusLost:Connect(function()
+		webhookUrl = string.gsub(urlBox.Text, "%s", "")
+		urlBox.Text = webhookUrl
+		if type(env.writefile) == "function" then
+			pcall(function()
+				if type(env.isfolder) == "function" and not env.isfolder("DagonHub") then env.makefolder("DagonHub") end
+				env.writefile(URL_PATH, webhookUrl)
+			end)
+		end
+	end))
+	local sendTickets, sendCastle = true, true
+	createToggle("Webhook: Instant Tickets", "Send a message when you get Instant Tickets", true, function(on)
+		sendTickets = on
+	end)
+	createToggle("Webhook: Infinite Castle", "Send your cards + rarity when an Infinite Castle run ends", true, function(on)
+		sendCastle = on
+	end)
+	local testRow = buttonRow()
+	local testB = createButton(testRow, "Send test message", false, UDim2.fromScale(1, 0))
+	track(testB.MouseButton1Click:Connect(function()
+		if webhookUrl == "" then setStatus("Paste a webhook URL first") return end
+		send({ title = "Test message", description = "KatHub webhook works!", color = 0x5865F2 })
+		setStatus("Webhook test queued")
+	end))
+	local ticketsPending, ticketsTotal, lastTicketAt = 0, 0, 0
+	local prevOnDrop = Builtin.onDrop
+	Builtin.onDrop = function(name: string, amount: number)
+		if prevOnDrop then pcall(prevOnDrop, name, amount) end
+		if string.find(normalize(name), normalize("Instant Ticket"), 1, true) then
+			ticketsTotal += amount
+			lastTicketAt = os.clock()
+			if sendTickets then
+				send({
+					title = ("+%d Instant Ticket%s"):format(amount, amount == 1 and "" or "s"),
+					description = ("This session: **%d**"):format(ticketsTotal),
+					color = 0xF1C40F,
+				})
+			end
+		end
+	end
+	local sendDagon = true
+	createToggle("Webhook: Dagon rewards", "Send what you got after each Dagon", true, function(on)
+		sendDagon = on
+	end)
+	Builtin.onDagonDone = function(number: number, list: { any })
+		if not sendDagon then return end
+		local top, rest = {}, {}
+		for _, item in list do
+			local n = normalize(item.name)
+			if not string.find(n, "BAR", 1, true) then
+				local line = ("+%d %s"):format(item.amount, item.name)
+				local wanted = false
+				for _, entry in CFG.REWARD_WHITELIST do
+					if string.find(n, normalize(entry[2]), 1, true) then wanted = true end
+				end
+				if wanted then
+					table.insert(top, "**" .. line .. "**")
+				else
+					table.insert(rest, line)
+				end
+			end
+		end
+		table.move(rest, 1, #rest, #top + 1, top)
+		local text = #top > 0 and table.concat(top, "\n") or "_Nothing detected_"
+		if #text > 3900 then text = string.sub(text, 1, 3890) .. "\n..." end
+		send({ title = ("Dagon #%d defeated"):format(number), description = text, color = 0x1ABC9C })
+	end
+	local cardNames: { [string]: string }? = nil
+	local function loadCardNames()
+		if cardNames then return end
+		cardNames = {}
+		local names = cardNames :: { [string]: string }
+		local roots = { game:GetService("ReplicatedStorage") }
+		for _, root in roots do
+			for _, m in root:GetDescendants() do
+				if m:IsA("ModuleScript") and string.find(string.upper(m.Name), "CARD") then
+					local ok, data = pcall(require, m)
+					if ok and type(data) == "table" then
+						local function scan(t: any, depth: number)
+							if depth > 3 or type(t) ~= "table" then return end
+							for k, v in t do
+								if type(v) == "table" then
+									local id = (type(k) == "string" and k) or v.cardId or v.id
+									if type(id) == "string" and type(v.name) == "string" and not names[id] then
+										names[id] = v.name
+									else
+										scan(v, depth + 1)
+									end
+								end
+							end
+						end
+						pcall(scan, data, 0)
+					end
+				end
+			end
+		end
+		local count = 0
+		for _ in names do count += 1 end
+		print(("[DagonHub][Webhook] Loaded %d card names"):format(count))
+	end
+	local function prettyId(id: string): string
+		local words = {}
+		for w in string.gmatch(id, "[^_]+") do
+			table.insert(words, string.upper(string.sub(w, 1, 1)) .. string.sub(w, 2))
+		end
+		return table.concat(words, " ")
+	end
+	local function commas(n: number): string
+		local str = tostring(math.floor(n))
+		local out = string.reverse((string.gsub(string.reverse(str), "(%d%d%d)", "%1,")))
+		return (string.gsub(out, "^,", ""))
+	end
+	local weatherId: string? = nil
+	local function weatherFromScreen(): (string?, string?)
+		local name, mult = nil, nil
+		for _, sg in PlayerGui:GetChildren() do
+			if sg:IsA("ScreenGui") and sg.Enabled and sg.Name ~= GUI_NAME then
+				for _, d in sg:GetDescendants() do
+					if d:IsA("TextLabel") and d.Visible and d.Text ~= "" then
+						local t = string.gsub(d.Text, "<[^>]->", "")
+						name = name or string.match(t, "^%s*%[%s*([%a][%a%s]-)%s*%]%s*$")
+						mult = mult or string.match(string.upper(t), "^%s*([%d%.]+X)%s*MULTIPLIER")
+					end
+				end
+			end
+		end
+		return name, mult
+	end
+	local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+	local function onRemote(name: string, fn: (...any) -> ())
+		local r = remotes and remotes:FindFirstChild(name)
+		if r and r:IsA("RemoteEvent") then
+			track(r.OnClientEvent:Connect(function(...)
+				local ok, err = xpcall(fn, function(e) return tostring(e) .. "\n" .. debug.traceback() end, ...)
+				if not ok then
+					warn(("[DagonHub][Webhook] %s handler error: %s"):format(name, tostring(err)))
+					if name == "TowerReward" then
+						send({ title = "Infinite Castle finished", description = "(couldn't read the cards: "
+							.. string.sub(tostring(err), 1, 200) .. ")", color = 0x9B59B6 })
+					end
+				end
+			end))
+		end
+	end
+	onRemote("WeatherChanged", function(id)
+		weatherId = if id == nil or id == "" then nil else tostring(id)
+	end)
+	onRemote("TowerPotionDrop", function(list)
+		if type(list) ~= "table" then return end
+		for _, p in list do
+			if type(p) == "table" and p.id then
+				runPotions[tostring(p.id)] = (runPotions[tostring(p.id)] or 0) + (tonumber(p.count) or 1)
+			end
+		end
+	end)
+	onRemote("TowerReward", function(generated, floor, cards)
+		print(("[DagonHub][Castle] TowerReward: floor %s, %s generated, %d cards"):format(
+			tostring(floor), tostring(generated), type(cards) == "table" and #cards or 0))
+		if not sendCastle then table.clear(runPotions) return end
+		loadCardNames()
+		local list = {}
+		if type(cards) == "table" then
+			for _, c in cards do
+				if type(c) == "table" and c.cardId then table.insert(list, c) end
+			end
+		end
+		table.sort(list, function(a, b) return (tonumber(a.baseRarity) or 0) > (tonumber(b.baseRarity) or 0) end)
+		local BORDERS = { "Normal", "Gold", "Rainbow", "Universal", "Infernal" }
+		local lines = {}
+		for i, c in list do
+			if i > CFG.WEBHOOK_MAX_CARDS then break end
+			local id = tostring(c.cardId)
+			local name = (cardNames :: any)[id] or prettyId(id)
+			local rarity = tonumber(c.baseRarity)
+			table.insert(lines, ("%s**%s** - 1 in %s%s"):format(
+				(tonumber(c.count) or 1) > 1 and (tostring(c.count) .. "x ") or "",
+				name,
+				rarity and commas(rarity) or "?",
+				c.borderLevel and (" (%s)"):format(BORDERS[tonumber(c.borderLevel) or 0] or ("border " .. tostring(c.borderLevel))) or ""))
+		end
+		local fields, chunk = {}, ""
+		for _, line in lines do
+			if #chunk + #line + 1 > 1000 then
+				table.insert(fields, chunk)
+				chunk = ""
+				if #fields >= 4 then break end
+			end
+			chunk ..= (chunk == "" and "" or "\n") .. line
+		end
+		if chunk ~= "" and #fields < 4 then table.insert(fields, chunk) end
+		local embedFields = {}
+		for i, f in fields do
+			table.insert(embedFields, {
+				name = i == 1 and (if #list > #lines then ("Top %d of %d cards"):format(#lines, #list) else ("Cards (%d)"):format(#list))
+					or "Cards (cont.)",
+				value = f,
+			})
+		end
+		if #embedFields == 0 then
+			table.insert(embedFields, { name = "Cards (0)", value = "_No cards this run_" })
+		end
+		local potionLines = {}
+		for id, n in runPotions do table.insert(potionLines, ("%dx %s"):format(n, prettyId(id))) end
+		table.clear(runPotions)
+		if #potionLines > 0 then
+			table.insert(embedFields, { name = "Potions", value = table.concat(potionLines, "\n") })
+		end
+		local screenWeather, multiplier = weatherFromScreen()
+		local weather = screenWeather or (weatherId and prettyId(weatherId)) or "None"
+		print("[DagonHub][Castle] Weather at the end: " .. weather)
+		send({
+			title = "Infinite Castle finished",
+			description = ("Floor **%s** - %s cards generated\nWeather: **%s**%s"):format(
+				tostring(floor), tonumber(generated) and commas(tonumber(generated) :: number) or tostring(generated),
+				weather, multiplier and ("  (%s multiplier)"):format(multiplier) or ""),
+			color = 0x9B59B6,
+			fields = embedFields,
+		})
+	end)
+end
+buildWebhook()
+buildConfigTab()
+selectTab(1)
+local scanning = false
+track(scanButton.MouseButton1Click:Connect(function()
+	if scanning then return end
+	scanning = true
+	setStatus("Scanning...")
+	local function p(...) print("[DagonHub]", ...) end
+	local function path(obj: Instance?) return obj and obj:GetFullName() or "NOT FOUND" end
+	p("================ SCAN ================")
+	p("Click method:", clickMethodName())
+	p("StreamingEnabled:", workspace.StreamingEnabled)
+	local compass = findCompass(true)
+	p("Compass on screen:", path(compass))
+	p("Boss panel on screen:", path(findBossPanel(true)))
+	for _, info in { { "Fishing Auto (next to Roll)", findFishAuto(true) }, { "Boss panel AUTO", findBossAuto(true) } } :: { any } do
+		local btn = info[2]
+		p(info[1] .. ":", path(btn))
+		if btn then
+			p("  clicks:", getClickable(btn):GetFullName(), " shows:", tostring(readToggleState(btn)))
+		end
+	end
+	p("Worlds open button:", path(findWorldsOpenButton()))
+	local worldsGui = PlayerGui:FindFirstChild(WORLDS_GUI_NAME)
+	p(WORLDS_GUI_NAME .. ":", path(worldsGui))
+	if worldsGui then
+		local tp = findButtonNear(worldsGui, LOBBY_WORLD_NAME, WORLD_TELEPORT_BUTTON)
+		p(("  %q card -> %q button:"):format(LOBBY_WORLD_NAME, WORLD_TELEPORT_BUTTON),
+			tp and getClickable(tp):GetFullName() or "NOT FOUND")
+	end
+	local rods = collectRods()
+	p(("Owned rods found: %d (shop items are skipped)"):format(#rods))
+	for _, rod in rods do
+		p("  " .. describeRod(rod), rod.tool and "[Tool]" or (rod.label and ("[GUI " .. rod.label:GetFullName() .. "]") or ""))
+	end
+	local best = pickBestRod(rods)
+	p("Best owned rod:", best and best.name or "NONE", " | a rod is out now:", tostring(anyRodEquipped()))
+	local rodTool = findEquippedRod()
+	if rodTool then
+		p("  AutoFish remote inside rod:", path(findRemoteIn(rodTool, "AutoFish")))
+	end
+	local zone = findZone(true)
+	p("Island folder:", path(zone))
+	if zone then
+		local island = findIslandPart(zone)
+		p("Island part:", path(island), island and ("at " .. tostring(island.Position)) or "(not loaded yet)")
+		local approx = zoneApproxPosition(zone)
+		p("Zone approx position:", approx and tostring(approx) or "unknown")
+	end
+	p("---- on-screen buttons ----")
+	local own = PlayerGui:FindFirstChild(GUI_NAME)
+	local count = 0
+	for _, obj in PlayerGui:GetDescendants() do
+		if obj:IsA("GuiObject") and not (own and obj:IsDescendantOf(own)) and isOnScreen(obj) then
+			local text = getText(obj)
+			local buttonish = obj:IsA("GuiButton") or obj:FindFirstAncestorWhichIsA("GuiButton") ~= nil
+			if text and text ~= "" and (buttonish or isAutoToggle(obj)
+				or string.find(normalize(text), "COMPASS", 1, true)) then
+				count += 1
+				if count > 120 then
+					p("  ...more not shown")
+					break
+				end
+				local extra = isAutoToggle(obj) and (" (Auto type: " .. tostring(classifyAuto(obj)) .. ")") or ""
+				p(("  %q -> %s%s"):format(text, obj:GetFullName(), extra))
+			end
+		end
+	end
+	for _, pos in findPositionHints() do
+		p(("Position hint: Vector3.new(%d, %d, %d)"):format(math.floor(pos.X), math.floor(pos.Y), math.floor(pos.Z)))
+	end
+	p("======================================")
+	setStatus("Scan done - see F9 console")
+	scanning = false
+end))
+local stats = { islands = 0, dagons = 0 }
+local lastPhase = State.phase
+task.spawn(function()
+	while State.alive and screenGui.Parent do
+		local phase = State.phase
+		if phase ~= lastPhase then
+			if phase == "Fishing" and lastPhase ~= "Fighting" then
+				stats.islands += 1
+			elseif phase == "Fighting" and not State.raidActive then
+				stats.dagons += 1
+				if Builtin.onDagonFought then pcall(Builtin.onDagonFought) end
+			end
+			lastPhase = phase
+		end
+		tween(statusDot, 0.25, { BackgroundColor3 = PHASE_COLORS[phase] or Theme.Dim })
+		if State.farmStartedAt then
+			local elapsed = math.floor(os.clock() - State.farmStartedAt)
+			local h, m, s = math.floor(elapsed / 3600), math.floor(elapsed / 60) % 60, elapsed % 60
+			uptimeValue.Text = h > 0 and ("%d:%02d:%02d"):format(h, m, s) or ("%02d:%02d"):format(m, s)
+		else
+			uptimeValue.Text = "--:--"
+		end
+		islandsValue.Text = tostring(stats.islands)
+		dagonsValue.Text = tostring(stats.dagons)
+		afkValue.Text = tostring(State.afkSaves)
+		task.wait(0.25)
+	end
+end)
+local dragging = false
+local dragStart: Vector3
+local startPos: UDim2
+track(header.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPos = window.Position
+	end
+end))
+track(UserInputService.InputChanged:Connect(function(input)
+	if input.UserInputType ~= Enum.UserInputType.MouseMovement
+		and input.UserInputType ~= Enum.UserInputType.Touch then
+		return
+	end
+	if dragging then
+		local delta = input.Position - dragStart
+		window.Position = UDim2.new(
+			startPos.X.Scale, startPos.X.Offset + delta.X,
+			startPos.Y.Scale, startPos.Y.Offset + delta.Y
+		)
+	elseif sliding then
+		slideTo(input.Position.X)
+	end
+end))
+track(UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1
+		or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = false
+		sliding = false
+	end
+end))
+local minimized = false
+track(minimizeButton.MouseButton1Click:Connect(function()
+	minimized = not minimized
+	minimizeButton.Text = minimized and "+" or "-"
+	tween(window, 0.2, { Size = UDim2.fromOffset(WINDOW_W, minimized and (HEADER_H + STATUS_H) or WINDOW_H) })
+end))
+track(UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then return end
+	if input.KeyCode == TOGGLE_MENU_KEY then
+		window.Visible = not window.Visible
+	end
+end))
+function closeAnimation()
+	restoreGraphics()
+	tween(windowScale, 0.12, { Scale = 0.95 })
+	task.wait(0.12)
+	screenGui:Destroy()
+end
+do
+	local card = create("Frame", {
+		Name = "Loading",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(260, 92),
+		BackgroundColor3 = Theme.Bg,
+		BackgroundTransparency = 1,
+		ZIndex = 50,
+		Parent = screenGui,
+	}, { corner(6), stroke(Theme.Line, 1, 1) }) :: Frame
+	local cardStroke = card:FindFirstChildOfClass("UIStroke") :: UIStroke
+	local title = text({
+		Text = "KATHUB",
+		Font = FONT_BOLD,
+		TextSize = 12,
+		TextTransparency = 1,
+		Position = UDim2.fromOffset(14, 10),
+		Size = UDim2.new(1, -28, 0, 16),
+		ZIndex = 51,
+		Parent = card,
+	})
+	local stepLabel = text({
+		Text = "Starting...",
+		TextSize = 11,
+		TextColor3 = Theme.Sub,
+		TextTransparency = 1,
+		Position = UDim2.fromOffset(14, 28),
+		Size = UDim2.new(1, -28, 0, 14),
+		ZIndex = 51,
+		Parent = card,
+	})
+	local barBg = create("Frame", {
+		Position = UDim2.fromOffset(14, 50),
+		Size = UDim2.new(1, -28, 0, 2),
+		BackgroundColor3 = Theme.Line,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ZIndex = 51,
+		Parent = card,
+	}) :: Frame
+	local barFill = create("Frame", {
+		Size = UDim2.fromScale(0, 1),
+		BackgroundColor3 = Theme.Accent,
+		BorderSizePixel = 0,
+		ZIndex = 52,
+		Parent = barBg,
+	}) :: Frame
+	local logLabel = text({
+		Text = "",
+		Font = FONT_MONO,
+		TextSize = 10,
+		TextColor3 = Theme.Dim,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		TextTransparency = 1,
+		Position = UDim2.fromOffset(14, 60),
+		Size = UDim2.new(1, -28, 0, 22),
+		TextYAlignment = Enum.TextYAlignment.Top,
+		TextWrapped = true,
+		ZIndex = 51,
+		Parent = card,
+	})
+	tween(card, 0.25, { BackgroundTransparency = 0 })
+	tween(cardStroke, 0.25, { Transparency = 0 })
+	tween(barBg, 0.25, { BackgroundTransparency = 0 })
+	for _, l in { title, stepLabel, logLabel } do tween(l, 0.25, { TextTransparency = 0 }) end
+	local steps: { { any } } = {
+		{ "Checking executor", function()
+			return clickMethodName() ~= "NONE", "clicks: " .. clickMethodName()
+		end },
+		{ "Waiting for character", function()
+			local deadline = os.clock() + 8
+			while not getRoot() and os.clock() < deadline do task.wait(0.2) end
+			return getRoot() ~= nil, getRoot() and "character ready" or "character not loaded"
+		end },
+		{ "Looking for " .. ISLAND_FOLDER_NAME, function()
+			local zone = findZone(true)
+			return true, zone and "island zone found" or "island not up - will wait"
+		end },
+		{ "Finding Worlds menu", function()
+			local b = findWorldsOpenButton()
+			return b ~= nil, b and "worlds menu found" or "worlds menu not found"
+		end },
+		{ "Checking rods", function()
+			local ok, msg = getRodSummary()
+			return ok, string.lower(msg)
+		end },
+		{ "Starting anti-AFK", function()
+			return antiAfkMethod() ~= "NONE", "anti-afk: " .. antiAfkMethod()
+		end },
+	}
+	local warnings = 0
+	for i, step in steps do
+		stepLabel.Text = step[1]
+		local okCall, good, message = pcall(step[2])
+		if not okCall then
+			good, message = false, step[1] .. " failed: " .. tostring(good)
+		end
+		if good ~= true then warnings += 1 end
+		logLabel.Text = (good == true and "ok  " or "!   ") .. tostring(message)
+		logLabel.TextColor3 = good == true and Theme.Dim or Theme.Warn
+		print("[DagonHub] " .. (good == true and "OK  " or "WARN ") .. tostring(message))
+		tween(barFill, 0.2, { Size = UDim2.fromScale(i / #steps, 1) })
+		task.wait(0.15)
+	end
+	stepLabel.Text = warnings == 0 and "Ready" or ("Ready - %d warning%s (see F9)"):format(warnings, warnings == 1 and "" or "s")
+	task.wait(0.4)
+	tween(card, 0.2, { BackgroundTransparency = 1 })
+	tween(cardStroke, 0.2, { Transparency = 1 })
+	tween(barBg, 0.2, { BackgroundTransparency = 1 })
+	tween(barFill, 0.2, { BackgroundTransparency = 1 })
+	for _, l in { title, stepLabel, logLabel } do tween(l, 0.2, { TextTransparency = 1 }) end
+	task.wait(0.2)
+	card:Destroy()
+	window.Visible = true
+	windowScale.Scale = 0.96
+	tween(windowScale, 0.2, { Scale = 1 })
+	task.defer(applyAutoload)
+end
+end
+buildUI()
+local function isInWater(): boolean
+	local character = LocalPlayer.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not humanoid then return false end
+	return humanoid:GetState() == Enum.HumanoidStateType.Swimming
+		or humanoid.FloorMaterial == Enum.Material.Water
+end
+do
+	local env = getfenv() :: any
+	local SPOT_PATH = "DagonHub/lobby_spot.txt"
+	local lastSaved: Vector3? = nil
+	Builtin.saveLobbySpot = function(cf: CFrame)
+		State.lobbySpot = cf
+		if lastSaved and (lastSaved - cf.Position).Magnitude < 5 then return end
+		lastSaved = cf.Position
+		if type(env.writefile) == "function" then
+			pcall(env.writefile, SPOT_PATH, table.concat({ cf:GetComponents() }, ","))
+		end
+	end
+	local SPAWN_PATH = "DagonHub/lobby_spawn.txt"
+	local function readCf(path: string): CFrame?
+		if type(env.readfile) ~= "function" or type(env.isfile) ~= "function" then return nil end
+		local ok, cf = pcall(function()
+			if not env.isfile(path) then return nil end
+			local nums = {}
+			for n in string.gmatch(env.readfile(path), "[^,]+") do table.insert(nums, tonumber(n)) end
+			return #nums == 12 and CFrame.new(table.unpack(nums)) or nil
+		end)
+		return ok and cf or nil
+	end
+	State.lobbySpawn = readCf(SPAWN_PATH)
+	if State.lobbySpawn then
+		print("[DagonHub] Loaded lobby spawn " .. tostring((State.lobbySpawn :: CFrame).Position))
+	end
+	Builtin.lobbyTarget = function(): CFrame?
+		return LOBBY_CFRAME or State.lobbySpawn or State.lobbySpot
+	end
+	Builtin.learnLobbySpawn = function(): boolean
+		local root = getRoot()
+		if not root then return false end
+		local button = findLobbyTeleportButton()
+		if not button then
+			local openButton = findWorldsOpenButton()
+			if openButton then
+				clickAnywhere(openButton)
+				local until_ = os.clock() + 6
+				repeat
+					task.wait(0.5)
+					button = findLobbyTeleportButton()
+				until button or os.clock() > until_
+			end
+		end
+		if not button then
+			warn("[DagonHub] Can't learn the lobby spawn: Lobby Teleport button not found.")
+			return false
+		end
+		local before = root.Position
+		print("[DagonHub] Learning lobby spawn via " .. getClickable(button):GetFullName())
+		clickAnywhere(button)
+		local deadline = os.clock() + 8
+		repeat
+			task.wait(0.25)
+			root = getRoot()
+		until (root and (root.Position - before).Magnitude > 30) or os.clock() > deadline
+		task.wait(1.5)
+		root = getRoot()
+		if not root then return false end
+		root.Anchored = false
+		State.lobbySpawn = root.CFrame
+		if type(env.writefile) == "function" then
+			pcall(env.writefile, SPAWN_PATH, table.concat({ root.CFrame:GetComponents() }, ","))
+		end
+		print("[DagonHub] Lobby spawn saved " .. tostring(root.Position))
+		return true
+	end
+	Builtin.goToLobby = function(): boolean
+		local root = getRoot()
+		local target = LOBBY_CFRAME or State.lobbySpawn
+		if root and target then
+			requestStreamAround(target.Position)
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.CFrame = target
+			root.Anchored = false
+			return true
+		end
+		if Builtin.learnLobbySpawn() then return true end
+		if root and State.lobbySpot then
+			root.CFrame = State.lobbySpot :: CFrame
+			root.Anchored = false
+			return true
+		end
+		return false
+	end
+	if type(env.readfile) == "function" and type(env.isfile) == "function" then
+		pcall(function()
+			if env.isfile(SPOT_PATH) then
+				local nums = {}
+				for n in string.gmatch(env.readfile(SPOT_PATH), "[^,]+") do
+					table.insert(nums, tonumber(n))
+				end
+				if #nums == 12 then
+					State.lobbySpot = CFrame.new(table.unpack(nums))
+					lastSaved = (State.lobbySpot :: CFrame).Position
+					print("[DagonHub] Loaded saved lobby spot " .. tostring(lastSaved))
+				end
+			end
+		end)
+	end
+end
+local function buildBoats()
+local sitInDriverSeat: (Model) -> boolean
+State.travelByBoat = false
+local RunService = game:GetService("RunService")
+local boatCache: { id: string?, name: string?, forward: number?, turnRate: number? } = {}
+local boatEnv = getfenv() :: any
+local DEALER_PATH = "DagonHub/boat_dealer.txt"
+local function remotesFolder(): Instance?
+	return ReplicatedStorage:FindFirstChild("Remotes")
+end
+local function boatData(): { [string]: any }?
+	local modules = ReplicatedStorage:FindFirstChild("ModuleScripts")
+	local fishingData = modules and modules:FindFirstChild("FishingData")
+	if not fishingData then return nil end
+	local ok, data = pcall(require, fishingData)
+	if ok and type(data) == "table" and type(data.BoatsById) == "table" then
+		return data.BoatsById
+	end
+	return nil
+end
+local function myBoat(): Model?
+	local folder = workspace:FindFirstChild("FishingBoats")
+	if not folder then return nil end
+	for _, b in folder:GetChildren() do
+		if b:IsA("Model") and b:GetAttribute("OwnerUserId") == LocalPlayer.UserId then
+			return b
+		end
+	end
+	return nil
+end
+local boatFailures: { number } = {}
+State.boatPausedUntil = 0
+local function noteBoatFailure(why: string)
+	table.insert(boatFailures, os.clock())
+	while #boatFailures > 0 and os.clock() - boatFailures[1] > 120 do
+		table.remove(boatFailures, 1)
+	end
+	warn("[DagonHub][Boat] " .. why)
+	if #boatFailures >= 2 then
+		State.boatPausedUntil = os.clock() + 600
+		table.clear(boatFailures)
+		warn("[DagonHub][Boat] Boat keeps failing - Boat mode paused for 10 minutes (teleporting instead)")
+	end
+end
+do
+	local folder = workspace:FindFirstChild("FishingBoats")
+	if folder then
+		local lastSeen: { [Instance]: Vector3 } = {}
+		task.spawn(function()
+			while State.alive ~= false and folder.Parent do
+				for _, b in folder:GetChildren() do
+					local owner = b:GetAttribute("OwnerUserId")
+					if b:IsA("Model") and owner and owner ~= LocalPlayer.UserId then
+						local pos = b:GetPivot().Position
+						local old = lastSeen[b]
+						if not old or (old - pos).Magnitude > 60 then
+							lastSeen[b] = pos
+							local plr = Players:GetPlayerByUserId(owner)
+							print(("[DagonHub][Boat] %s's boat (%s) is at %d, %d, %d")
+								:format(plr and plr.Name or tostring(owner), b.Name,
+									math.floor(pos.X), math.floor(pos.Y), math.floor(pos.Z)))
+						end
+					end
+				end
+				task.wait(5)
+			end
+		end)
+	end
+	if folder then
+		track(folder.ChildRemoved:Connect(function(b)
+			if b:GetAttribute("OwnerUserId") == LocalPlayer.UserId and State.travelByBoat then
+				noteBoatFailure("Your boat was removed by the game (" .. b.Name .. ")")
+			end
+		end))
+	end
+end
+local loggedState = false
+local function ownedBoats(): { [string]: boolean }
+	local owned: { [string]: boolean } = {}
+	local current = myBoat()
+	if current and current:GetAttribute("BoatId") then
+		owned[current:GetAttribute("BoatId")] = true
+	end
+	local remote = remotesFolder() and (remotesFolder() :: Instance):FindFirstChild("FishingGetState")
+	if remote and remote:IsA("RemoteFunction") then
+		local ok, state = pcall(function() return remote:InvokeServer() end)
+		if ok and type(state) == "table" then
+			if not loggedState then
+				loggedState = true
+				local keys = {}
+				for k, v in state do
+					table.insert(keys, tostring(k) .. (type(v) == "table" and "{}" or ("=" .. tostring(v))))
+					if #keys > 40 then break end
+				end
+				print("[DagonHub][Boat] Fishing state keys: " .. table.concat(keys, ", "))
+			end
+			local function walk(t: any, path: string, depth: number)
+				for k, v in t do
+					local key = string.lower(tostring(k))
+					local here = path .. "." .. key
+					local ownershipy = string.find(here, "own", 1, true) or string.find(here, "boats", 1, true)
+						or string.find(here, "unlock", 1, true)
+					if ownershipy then
+						if type(k) == "string" and string.match(k, "^boat_%d+$") and v then owned[k] = true end
+						if type(v) == "string" and string.match(v, "^boat_%d+$") then owned[v] = true end
+					end
+					if type(v) == "table" and depth < 4 then walk(v, here, depth + 1) end
+				end
+			end
+			walk(state, "", 0)
+		end
+	end
+	return owned
+end
+local function pickFastestBoat(): (string?, any)
+	local data = boatData()
+	if not data then return nil, nil end
+	local owned = ownedBoats()
+	local bestId, best = nil, nil
+	for id, info in data do
+		if owned[id] and type(info) == "table" and type(info.forward) == "number" then
+			if not best or info.forward > best.forward then
+				bestId, best = id, info
+			end
+		end
+	end
+	return bestId, best
+end
+local function rememberDealer()
+	local npcs = workspace:FindFirstChild("NPCs")
+	local dealer = npcs and npcs:FindFirstChild("BoatDealerNPC")
+	local hrp = dealer and dealer:FindFirstChild("HumanoidRootPart")
+	if hrp and hrp:IsA("BasePart") and type(boatEnv.writefile) == "function" then
+		local p = hrp.Position
+		pcall(boatEnv.writefile, DEALER_PATH, ("%d,%d,%d"):format(math.floor(p.X), math.floor(p.Y), math.floor(p.Z)))
+		return p
+	end
+	if type(boatEnv.readfile) == "function" and type(boatEnv.isfile) == "function" then
+		local ok, p = pcall(function()
+			if not boatEnv.isfile(DEALER_PATH) then return nil end
+			local x, y, z = string.match(boatEnv.readfile(DEALER_PATH), "(%-?%d+),(%-?%d+),(%-?%d+)")
+			return x and Vector3.new(tonumber(x), tonumber(y), tonumber(z)) or nil
+		end)
+		if ok then return p end
+	end
+	return nil
+end
+local function seatedIn(boat: Model): boolean
+	local character = LocalPlayer.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	return humanoid ~= nil and humanoid.SeatPart ~= nil and humanoid.SeatPart:IsDescendantOf(boat)
+end
+local lastLaunch = -math.huge
+local function launchBoat(): (Model?, any)
+	local id, info = pickFastestBoat()
+	if not id then
+		warn("[DagonHub][Boat] Couldn't work out which boats you own")
+		return nil, nil
+	end
+	if boatCache.id ~= id then
+		boatCache.id, boatCache.name = id, info.name
+		print(("[DagonHub][Boat] Fastest owned boat: %s (%s studs/s)"):format(tostring(info.name), tostring(info.forward)))
+	end
+	local remote = remotesFolder() and (remotesFolder() :: Instance):FindFirstChild("FishingShop")
+	if not (remote and remote:IsA("RemoteFunction")) then
+		warn("[DagonHub][Boat] FishingShop remote not found")
+		return nil, nil
+	end
+	local function tryLaunch(): Model?
+		local wait = 5.5 - (os.clock() - lastLaunch) -- the game's 5 s launch cooldown
+		if wait > 0 then task.wait(wait) end
+		lastLaunch = os.clock()
+		pcall(function() remote:InvokeServer("SpawnBoat", id) end)
+		local deadline = os.clock() + 6
+		repeat
+			task.wait(0.25)
+			local b = myBoat()
+			if b and b:GetAttribute("BoatId") == id and b:GetAttribute("BoatMoored") ~= true then
+				return b
+			end
+		until os.clock() > deadline
+		return nil
+	end
+	local boat: Model? = nil
+	local existing = myBoat()
+	if existing and existing:GetAttribute("BoatId") == id and existing:GetAttribute("BoatMoored") ~= true then
+		boat = existing
+	else
+		boat = tryLaunch()
+	end
+	if not boat then
+		local dealerPos = rememberDealer()
+		local root = getRoot()
+		if dealerPos and root then
+			print("[DagonHub][Boat] Launching from the Boat Dealer")
+			requestStreamAround(dealerPos)
+			root.CFrame = CFrame.new(dealerPos + Vector3.new(0, 3, 6))
+			task.wait(1)
+			boat = tryLaunch()
+		end
+	end
+	if not boat then
+		warn("[DagonHub][Boat] Launch failed")
+		return nil, nil
+	end
+	local launched = boat :: Model
+	local deadline = os.clock() + 4
+	while not seatedIn(launched) and os.clock() < deadline do task.wait(0.2) end
+	if not seatedIn(launched) then
+		local seat = launched:FindFirstChildWhichIsA("VehicleSeat", true)
+		local root = getRoot()
+		if seat and root then
+			root.CFrame = seat.CFrame + Vector3.new(0, 2, 0)
+			local until_ = os.clock() + 3
+			while not seatedIn(launched) and os.clock() < until_ do task.wait(0.2) end
+		end
+	end
+	if not sitInDriverSeat(launched) then
+		warn("[DagonHub][Boat] Couldn't get into the driver seat")
+		return nil, nil
+	end
+	return launched, info
+end
+local function sailTo(boat: Model, info: any, target: Vector3): boolean
+	local hull = boat.PrimaryPart or boat:FindFirstChild("Root")
+	local seat = boat:FindFirstChildWhichIsA("VehicleSeat", true)
+	if not (hull and hull:IsA("BasePart")) or not seat then return false end
+	local speed = tonumber(info.forward) or 60
+	local turnRate = math.rad(tonumber(info.turnRate) or 45)
+	local length = tonumber(boat:GetAttribute("Length")) or 30
+	local arriveRadius = length / 2 + CFG.BOAT_ARRIVE_EXTRA
+	local seatOffset = (hull :: BasePart).CFrame:ToObjectSpace((seat :: BasePart).CFrame).Rotation
+	local best = math.huge
+	local lastProgress = os.clock()
+	local current = 0
+	while State.alive and boat.Parent and seatedIn(boat) do
+		local dt = RunService.Heartbeat:Wait()
+		local h = hull :: BasePart
+		local pos = h.Position
+		local flat = Vector3.new(target.X - pos.X, 0, target.Z - pos.Z)
+		local dist = flat.Magnitude
+		if dist < arriveRadius then
+			h.AssemblyLinearVelocity = Vector3.new(0, h.AssemblyLinearVelocity.Y, 0)
+			return true
+		end
+		if dist < best - 5 then
+			best = dist
+			lastProgress = os.clock()
+		elseif os.clock() - lastProgress > 8 then
+			warn("[DagonHub][Boat] Stuck while sailing")
+			return false
+		end
+		local bow = (h.CFrame * seatOffset).LookVector
+		local bowFlat = Vector3.new(bow.X, 0, bow.Z)
+		if bowFlat.Magnitude < 1e-3 then bowFlat = flat end
+		local fromYaw = math.atan2(-bowFlat.X, -bowFlat.Z)
+		local toYaw = math.atan2(-flat.X, -flat.Z)
+		local diff = (toYaw - fromYaw + math.pi) % (2 * math.pi) - math.pi
+		local step = math.clamp(diff, -turnRate * dt, turnRate * dt)
+		h.CFrame = CFrame.new(pos) * CFrame.Angles(0, step, 0) * h.CFrame.Rotation
+		local accel = tonumber(info.acceleration) or 20
+		local target = speed * (1 - math.min(math.abs(diff) / math.pi, 0.6))
+		current = math.min(target, current + accel * dt)
+		local newBow = (h.CFrame * seatOffset).LookVector
+		local dir = Vector3.new(newBow.X, 0, newBow.Z).Unit
+		h.AssemblyLinearVelocity = Vector3.new(dir.X * current, h.AssemblyLinearVelocity.Y, dir.Z * current)
+	end
+	return false
+end
+local function hopOff()
+	local character = LocalPlayer.Character
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		humanoid.Sit = false
+		humanoid.Jump = true
+	end
+	task.wait(0.3)
+end
+local function driverSeatOf(boat: Model): BasePart?
+	local seat = boat:FindFirstChild("DriverSeat", true) or boat:FindFirstChildWhichIsA("VehicleSeat", true)
+	return seat and seat:IsA("BasePart") and seat or nil
+end
+local function myHumanoid(): Humanoid?
+	local character = LocalPlayer.Character
+	return character and character:FindFirstChildOfClass("Humanoid") or nil
+end
+local function inDriverSeat(boat: Model): boolean
+	local humanoid = myHumanoid()
+	local seat = driverSeatOf(boat)
+	return humanoid ~= nil and seat ~= nil and humanoid.SeatPart == seat
+end
+function sitInDriverSeat(boat: Model): boolean
+	if inDriverSeat(boat) then return true end
+	local seat = driverSeatOf(boat)
+	local humanoid = myHumanoid()
+	if not seat or not humanoid then return false end
+	if humanoid.SeatPart then
+		humanoid.Sit = false
+		task.wait(0.25)
+	end
+	for _ = 1, 3 do
+		pcall(function() (seat :: any):Sit(humanoid) end)
+		task.wait(0.2)
+		if inDriverSeat(boat) then return true end
+		local root = getRoot()
+		if root then
+			root.CFrame = (seat :: BasePart).CFrame * CFrame.new(0, 2.5, 0)
+		end
+		local until_ = os.clock() + 1.5
+		while not inDriverSeat(boat) and os.clock() < until_ do task.wait(0.1) end
+		if inDriverSeat(boat) then return true end
+	end
+	return false
+end
+local function boatHull(boat: Model): BasePart?
+	local hull = boat.PrimaryPart or boat:FindFirstChild("Root")
+	return hull and hull:IsA("BasePart") and hull or nil
+end
+local function hopTo(boat: Model, target: Vector3, opts: any?): boolean
+	if not sitInDriverSeat(boat) then
+		warn("[DagonHub][Boat] Not in the driver seat - not moving the boat")
+		return false
+	end
+	local hull = boatHull(boat)
+	if hull and not hull.Anchored and not State.boatFloatY then
+		local y = boat:GetPivot().Position.Y
+		if y > CFG.WATER_LEVEL - 10 and y < CFG.WATER_LEVEL + 20 then
+			State.boatFloatY = y
+			print(("[DagonHub][Boat] Learned float height: %.1f"):format(y))
+		end
+	end
+	if hull then hull.Anchored = false end
+	local env_ = getfenv() :: any
+	if hull and type(env_.isnetworkowner) == "function" then
+		local okOwn, own = pcall(env_.isnetworkowner, hull)
+		if okOwn and not State.loggedBoatOwner then
+			State.loggedBoatOwner = true
+			print("[DagonHub][Boat] You own the boat's physics: " .. tostring(own)
+				.. (if own then "" else " (moves may NOT show for the server)"))
+		end
+	end
+	local function still()
+		for _, part in boat:GetDescendants() do
+			if part:IsA("BasePart") then
+				part.AssemblyLinearVelocity = Vector3.zero
+				part.AssemblyAngularVelocity = Vector3.zero
+			end
+		end
+	end
+	local function floatY(): number
+		if State.boatFloatY then return State.boatFloatY end
+		local lowest = math.huge
+		for _, part in boat:GetDescendants() do
+			if part:IsA("BasePart") and part.Transparency < 0.6 and not part:IsA("Seat") and not part:IsA("VehicleSeat") then
+				local cf = part.CFrame
+				local half = math.abs(cf.RightVector.Y) * part.Size.X / 2
+					+ math.abs(cf.UpVector.Y) * part.Size.Y / 2
+					+ math.abs(cf.LookVector.Y) * part.Size.Z / 2
+				lowest = math.min(lowest, part.Position.Y - half)
+			end
+		end
+		if lowest == math.huge then return boat:GetPivot().Position.Y end
+		return CFG.WATER_LEVEL + (boat:GetPivot().Position.Y - lowest) - 2.5
+	end
+	if State.boatGhosted then
+		for part, was in State.boatGhosted do
+			if part.Parent then part.CanCollide = was end
+		end
+		State.boatGhosted = nil
+	end
+	local seat = driverSeatOf(boat) :: BasePart
+	local pivot = boat:GetPivot()
+	local seatOffset = pivot:ToObjectSpace(seat.CFrame).Rotation
+	local start = pivot.Position
+	local flatTarget = Vector3.new(target.X, start.Y, target.Z)
+	local travel = flatTarget - start
+	local rotation = pivot.Rotation
+	local zone = findZone()
+	local islandPart = zone and findIslandPart(zone)
+	local nearIsland = islandPart ~= nil and (Vector3.new(islandPart.Position.X, 0, islandPart.Position.Z)
+		- Vector3.new(target.X, 0, target.Z)).Magnitude < 250
+	local wantSink = CFG.BOAT_SINK_INTO_ISLAND
+	if opts and opts.sink ~= nil then wantSink = opts.sink end
+	local sink = wantSink and nearIsland
+	if sink then
+		opts = opts or {}
+		opts.seatAt = true
+		if not opts.faceToward and Builtin.dagonPosition then
+			opts.faceToward = Builtin.dagonPosition()
+		end
+	end
+	local faceDir = travel
+	if opts and opts.faceToward then
+		faceDir = (opts.faceToward :: Vector3) - target
+	end
+	if Vector3.new(faceDir.X, 0, faceDir.Z).Magnitude > 1 then
+		local bowWanted = CFrame.lookAt(Vector3.zero, Vector3.new(faceDir.X, 0, faceDir.Z))
+		rotation = bowWanted * seatOffset:Inverse()
+	end
+	if opts and opts.seatAt then
+		local seatLocal = pivot:ToObjectSpace(seat.CFrame).Position
+		local seatWorld = rotation:VectorToWorldSpace(seatLocal)
+		target = target - Vector3.new(seatWorld.X, 0, seatWorld.Z)
+		flatTarget = Vector3.new(target.X, start.Y, target.Z)
+		travel = flatTarget - start
+	end
+	local waterY = floatY()
+	requestStreamAround(target)
+	local steps = math.max(1, math.ceil(travel.Magnitude / CFG.BOAT_HOP_DISTANCE))
+	for i = 1, steps do
+		if not boat.Parent then return false end
+		if not inDriverSeat(boat) and not sitInDriverSeat(boat) then
+			warn("[DagonHub][Boat] Lost the driver seat mid-trip")
+			return false
+		end
+		local p = start:Lerp(flatTarget, i / steps)
+		boat:PivotTo(CFrame.new(p.X, waterY, p.Z) * rotation)
+		still()
+		task.wait(CFG.BOAT_HOP_DELAY)
+	end
+	local params = RaycastParams.new()
+	if nearIsland then
+		params.FilterType = Enum.RaycastFilterType.Include
+		params.FilterDescendantsInstances = { islandPart }
+	else
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = { boat, LocalPlayer.Character :: Instance }
+		params.IgnoreWater = true
+	end
+	local hit = workspace:Raycast(Vector3.new(target.X, target.Y + 300, target.Z), Vector3.new(0, -600, 0), params)
+	if hit and hit.Instance ~= workspace.Terrain then
+		local lowest = math.huge
+		for _, part in boat:GetDescendants() do
+			if part:IsA("BasePart") and part.Transparency < 0.6 and not part:IsA("Seat") and not part:IsA("VehicleSeat") then
+				local cf = part.CFrame
+				local half = math.abs(cf.RightVector.Y) * part.Size.X / 2
+					+ math.abs(cf.UpVector.Y) * part.Size.Y / 2
+					+ math.abs(cf.LookVector.Y) * part.Size.Z / 2
+				lowest = math.min(lowest, part.Position.Y - half)
+			end
+		end
+		if lowest == math.huge then
+			local bbCf, bbSize = boat:GetBoundingBox()
+			lowest = bbCf.Position.Y - bbSize.Y / 2
+		end
+		local pivotY = boat:GetPivot().Position.Y
+		local bottomOffset = pivotY - lowest
+		local y = hit.Position.Y + bottomOffset + CFG.BOAT_PARK_CLEARANCE
+		if sink and hit.Instance == islandPart then
+			local seatOffset_ = pivotY - seat.Position.Y
+			y = hit.Position.Y + seatOffset_ + CFG.BOAT_SEAT_ABOVE_SAND
+		end
+		local floating = CFG.BOAT_FLOAT_AT_ISLAND and not sink and hit.Instance == islandPart
+		if floating then
+			y = waterY
+			local ghosted = {}
+			for _, part in boat:GetDescendants() do
+				if part:IsA("BasePart") and not part:IsA("Seat") and not part:IsA("VehicleSeat") and part.CanCollide then
+					ghosted[part] = true
+					part.CanCollide = false
+				end
+			end
+			State.boatGhosted = ghosted
+		end
+		boat:PivotTo(CFrame.new(target.X, y, target.Z) * rotation)
+		State.boatSunk = sink and hit.Instance == islandPart
+		if floating then
+			print(("[DagonHub][Boat] Sitting in the water at %s (normal boat height %.1f, passes through the sand)")
+				:format(hit.Instance.Name, y))
+		elseif sink and hit.Instance == islandPart then
+			print(("[DagonHub][Boat] Sunk into %s - driver seat %.1f studs above the sand")
+				:format(hit.Instance.Name, seat.Position.Y - hit.Position.Y))
+		else
+			print(("[DagonHub][Boat] Parked on %s (hull bottom %.1f studs from the sand, minus = sunk in)")
+				:format(hit.Instance.Name, CFG.BOAT_PARK_CLEARANCE))
+		end
+	end
+	if not (hit and hit.Instance ~= workspace.Terrain) then
+		boat:PivotTo(CFrame.new(target.X, waterY, target.Z) * rotation)
+		print("[DagonHub][Boat] Floating in the water")
+	end
+	if hull then
+		for _, part in boat:GetDescendants() do
+			if part:IsA("BasePart") then
+				part.AssemblyLinearVelocity = Vector3.zero
+				part.AssemblyAngularVelocity = Vector3.zero
+			end
+		end
+		hull.Anchored = false
+	end
+	task.wait(0.2)
+	return boat.Parent ~= nil and inDriverSeat(boat)
+end
+Builtin.dagonPosition = function(): Vector3?
+	local dagon = workspace:FindFirstChild(DAGON_NAME, true)
+	if dagon and not Players:GetPlayerFromCharacter(dagon) then
+		if dagon:IsA("Model") then return dagon:GetPivot().Position end
+		if dagon:IsA("BasePart") then return dagon.Position end
+	end
+	if Builtin.remoteIslandPos and os.clock() - (Builtin.remoteIslandPosAt or 0) < 900 then
+		return Builtin.remoteIslandPos
+	end
+	return nil
+end
+Builtin.parkForFight = function(force: boolean?): boolean
+	local boat = myBoat()
+	if not boat or not inDriverSeat(boat) then return false end
+	local landing = getIslandLandingCFrame()
+	local zone = findZone()
+	local islandPart = zone and findIslandPart(zone)
+	if not landing or not islandPart then return false end
+	local seat = driverSeatOf(boat) :: BasePart
+	local flat = Vector3.new(seat.Position.X - landing.Position.X, 0, seat.Position.Z - landing.Position.Z).Magnitude
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { islandPart }
+	local hit = workspace:Raycast(seat.Position + Vector3.new(0, 300, 0), Vector3.new(0, -600, 0), params)
+	local height = if hit then seat.Position.Y - hit.Position.Y else math.huge
+	local inPlace = hit ~= nil and flat < 12 and height < CFG.BOAT_SEAT_ABOVE_SAND + 2.5
+	if not force and (inPlace or not State.boatSunkForFight) then return true end
+	if os.clock() - (State.lastFightPark or 0) < 4 then return false end
+	State.lastFightPark = os.clock()
+	print(("[DagonHub][Boat] Putting the driver seat on the raft (was %d studs away, %s studs up)")
+		:format(math.floor(flat), if hit then tostring(math.floor(height)) else "not over the island"))
+	State.boatSunkForFight = true
+	return hopTo(boat, landing.Position, { faceToward = Builtin.dagonPosition(), sink = false })
+end
+Builtin.unsinkBoat = function()
+	if not State.boatSunkForFight then return end
+	State.boatSunkForFight = false
+	local boat = myBoat()
+	local landing = getIslandLandingCFrame()
+	if boat and landing and inDriverSeat(boat) then
+		print("[DagonHub][Boat] Fight over - lifting the boat back onto the sand")
+		hopTo(boat, landing.Position, { sink = false })
+	end
+end
+Builtin.releaseBoat = function()
+	local b = myBoat()
+	local hull = b and boatHull(b)
+	if hull then hull.Anchored = false end
+end
+Builtin.onBoat = function(): boolean
+	local b = myBoat()
+	return b ~= nil and inDriverSeat(b)
+end
+Builtin.travel = function(destination: CFrame): boolean
+	local root = getRoot()
+	if not root then return false end
+	if State.travelByBoat and os.clock() < State.boatPausedUntil then
+		setStatus("Status: Boat mode paused - teleporting")
+	end
+	if State.travelByBoat and os.clock() >= State.boatPausedUntil then
+		local before = State.phase
+		State.phase = "Sailing"
+		local boat, info = nil, nil
+		local current = myBoat()
+		if current and (inDriverSeat(current) or sitInDriverSeat(current)) then
+			boat = current
+			local data = boatData()
+			info = data and data[current:GetAttribute("BoatId")] or { name = current.Name, forward = 60 }
+		else
+			setStatus("Status: Getting into your boat...")
+			boat, info = launchBoat()
+		end
+		local env_ = getfenv() :: any
+		local hull = boat and ((boat :: Model).PrimaryPart or (boat :: Model):FindFirstChild("Root"))
+		if boat and not CFG.BOAT_SAIL and hull and hull:IsA("BasePart") and type(env_.isnetworkowner) == "function" then
+			local okOwn, own = pcall(env_.isnetworkowner, hull)
+			if okOwn and own == false then
+				warn("[DagonHub][Boat] The server controls your boat - teleporting it would only move it on YOUR screen. Boat mode turned OFF, using normal teleport.")
+				if Builtin.disableBoatMode then Builtin.disableBoatMode() end
+				local hum = myHumanoid()
+				if hum then hum.Sit = false end
+				task.wait(0.3)
+				boat = nil
+				setStatus("Status: Boat mode off (server controls boats) - teleporting")
+				State.phase = before
+			end
+		end
+		local ok = false
+		if not State.travelByBoat then
+		elseif boat then
+			requestStreamAround(destination.Position)
+			local far = (destination.Position - (boat :: Model):GetPivot().Position).Magnitude > CFG.BOAT_MIN_DISTANCE
+			if CFG.BOAT_SAIL and far then
+				setStatus(("Status: Sailing on %s"):format(tostring(info.name)))
+				ok = sailTo(boat :: Model, info, destination.Position)
+			else
+				setStatus(("Status: Moving %s to the island"):format(tostring(info and info.name or "boat")))
+				ok = hopTo(boat :: Model, destination.Position)
+			end
+		end
+		State.phase = before
+		if ok then
+			setStatus(("Status: On %s"):format(tostring(info and info.name or "boat")))
+			return true
+		end
+		if State.travelByBoat then noteBoatFailure("Boat trip failed - teleporting instead") end
+	end
+	local r = getRoot()
+	if r then
+		r.AssemblyLinearVelocity = Vector3.zero
+		r.CFrame = destination
+	end
+	return true
+end
+end
+buildBoats()
+State.waitAtSea = false
+State.atSea = false
+local seaPlatform: Part? = nil
+local function hoverAt(pos: Vector3)
+	if not seaPlatform or not seaPlatform.Parent then
+		local part = Instance.new("Part")
+		part.Name = "DagonHubSeaPlatform"
+		part.Anchored = true
+		part.CanCollide = true
+		part.Transparency = 1
+		part.Size = Vector3.new(16, 1, 16)
+		part.Parent = workspace
+		seaPlatform = part
+	end
+	local platform = seaPlatform :: Part
+	platform.CFrame = CFrame.new(pos.X, CFG.SEA_WAIT_HEIGHT - 0.5, pos.Z)
+	local root = getRoot()
+	if root then
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.Anchored = false
+		root.CFrame = CFrame.new(pos.X, CFG.SEA_WAIT_HEIGHT + 3, pos.Z)
+	end
+	State.atSea = true
+end
+Builtin.removeSeaPlatform = function()
+	if seaPlatform then
+		seaPlatform:Destroy()
+		seaPlatform = nil
+	end
+	State.atSea = false
+end
+local function leaveIsland(reason: string)
+	local hoverSpot = (State.lastLanding :: CFrame?) and (State.lastLanding :: CFrame).Position
+		or (getRoot() and (getRoot() :: BasePart).Position)
+	State.phase = "Returning"
+	setAutoFight(false)
+	setAutoFish(false)
+	State.awaitCompassReset = true
+	State.leftIslandAt = os.clock()
+	State.islandMissingSince = nil
+	State.wasOnIsland = false
+	State.lastLanding = nil
+	landingCache, landingPart = nil, nil
+	if reason ~= "Dagon finished" then
+		shareIslandLive(nil) -- tell the other accounts it's gone
+	end
+	if State.travelByBoat then
+		if not Builtin.onBoat() then
+			Builtin.travel(CFrame.new(hoverSpot or Vector3.zero))
+		end
+		print(("[DagonHub] %s - waiting on the boat"):format(reason))
+		State.phase = "Waiting"
+		State.bestRodChecked = false
+		setStatus("Status: Waiting on boat for next Dagon")
+		return
+	end
+	if State.waitAtSea and hoverSpot then
+		hoverAt(hoverSpot)
+		print(("[DagonHub] %s - waiting above the water"):format(reason))
+		State.phase = "Waiting"
+		State.bestRodChecked = false
+		setStatus("Status: Waiting over water for next Dagon")
+		return
+	end
+	local root = getRoot()
+	if root then
+		root.AssemblyLinearVelocity = Vector3.zero
+		if not (LOBBY_CFRAME or State.lobbySpawn) then
+			root.Anchored = true -- spawn not learned yet: freeze so we can't drown while it's learned
+		end
+	end
+	local arrived = false
+	for attempt = 1, 3 do
+		Builtin.goToLobby()
+		task.wait(1.5)
+		local r = getRoot()
+		local target = LOBBY_CFRAME or State.lobbySpawn
+		if r and target and (r.Position - target.Position).Magnitude < 60 then
+			arrived = true
+			break
+		end
+		warn(("[DagonHub] Lobby teleport didn't stick (try %d)"):format(attempt))
+	end
+	if not arrived then
+		arrived = Builtin.learnLobbySpawn()
+	end
+	print(("[DagonHub] %s - %s"):format(reason, arrived and "back at lobby spawn" or "COULD NOT reach the lobby"))
+	local after = getRoot()
+	if after then after.Anchored = false end
+	State.phase = "Waiting"
+	State.bestRodChecked = false
+	setStatus("Status: In Lobby - waiting for next island")
+end
+Builtin.leaveIsland = leaveIsland
+local function masterLoop()
+	while State.alive do
+		State.masterTickAt = os.clock()
+		State.masterStep = "start"
+		if State.raidActive then
+		elseif State.farmEnabled then
+			local now = os.clock()
+			State.masterStep = "dagon check"
+			if isDagonSpawned() then State.lastDagonSeen = now end
+			State.masterStep = "island check"
+			if isIslandSignal() then State.lastCompassSeen = now end
+			State.masterStep = "island gone check"
+			local compassUp = now - State.lastCompassSeen < COMPASS_GONE_GRACE
+			local dagonUp = now - State.lastDagonSeen < DAGON_GONE_GRACE
+			if State.awaitCompassReset
+				and (not compassUp or now - State.leftIslandAt > RETRIGGER_COOLDOWN) then
+				State.awaitCompassReset = false
+			end
+			State.islandUp = compassUp and not State.awaitCompassReset
+			local onIsland = State.wasOnIsland
+			local islandGone = false
+			if onIsland then
+				local zone = findZone()
+				local here = getRoot()
+				local last = State.lastLanding :: CFrame?
+				local farAway = here ~= nil and last ~= nil and (here.Position - last.Position).Magnitude > 300
+				if zone and findIslandPart(zone) then
+					State.islandMissingSince = nil
+				elseif farAway then
+					setStatus("Status: Respawned - checking the island is still up")
+					requestStreamAround((last :: CFrame).Position)
+					local z2 = findZone(true)
+					if z2 and findIslandPart(z2) then
+						State.islandMissingSince = nil
+						State.lastCompassSeen = now
+					else
+						islandGone = true
+					end
+				else
+					State.islandMissingSince = State.islandMissingSince or now
+					islandGone = isInWater()
+						or now - (State.islandMissingSince :: number) > ISLAND_GONE_GRACE
+				end
+				if not compassUp and not dagonUp and not farAway then
+					islandGone = true
+				end
+			end
+			if State.dagonFinishedAt and not onIsland then
+				State.dagonFinishedAt = nil -- finished while we weren't there
+			end
+			local reassert = now - State.lastReassert > REASSERT_INTERVAL
+			if reassert then State.lastReassert = now end
+			local root = getRoot()
+			State.masterStep = "phase " .. tostring(State.phase)
+			if not root then
+				setStatus("Status: Waiting for character...")
+			elseif islandGone or (State.dagonFinishedAt and onIsland) then
+				local why = if State.dagonFinishedAt then "Dagon finished" else ISLAND_PART_NAME .. " gone"
+				State.dagonFinishedAt = nil
+				State.lastDagonSeen = -math.huge
+				State.masterStep = "leaving island"
+				leaveIsland(why)
+			elseif dagonUp and (State.islandUp or onIsland) then
+				if State.phase ~= "Fighting" then
+					State.phase = "Fighting"
+					if not FISH_DURING_DAGON then setAutoFish(false) end
+					setStatus("Status: Dagon Spawned - Fighting")
+				end
+				local target = DAGON_FIGHT_CFRAME or getIslandLandingCFrame()
+				local fightingFromBoat = State.travelByBoat and Builtin.onBoat and Builtin.onBoat()
+				if fightingFromBoat then
+					State.masterStep = "boat onto the raft"
+					local force = State.needRaftPark == true
+					State.needRaftPark = false
+					Builtin.parkForFight(force)
+				elseif target then
+					teleportIfFar(root, target, DAGON_TELEPORT_RADIUS)
+				end
+				if FISH_DURING_DAGON then
+					setAutoFish(true, reassert)
+				end
+				local where = if fightingFromBoat then " (from boat)" else ""
+				if State.fastAttack then
+					setStatus("Status: Dagon - Fast Attacking" .. where)
+				else
+					setAutoFight(true, reassert)
+					setStatus("Status: Dagon - Fighting" .. where)
+				end
+			elseif State.islandUp or onIsland then
+				if State.phase == "Fighting" then
+					setStatus("Status: Dagon Gone - Back to Fishing")
+					if Builtin.unsinkBoat then task.spawn(Builtin.unsinkBoat) end
+					guiTracked.fight = false
+				end
+				setAutoFight(false)
+				local landing = getIslandLandingCFrame()
+				if not landing then
+					if State.phase ~= "Locating" then
+						setStatus("Status: Compass up - locating " .. ISLAND_PART_NAME .. "...")
+					end
+					State.phase = "Locating"
+					setAutoFish(false)
+				else
+					if State.phase ~= "Fishing" then
+						setStatus("Status: Island Spawned - Teleporting")
+					end
+					if not State.wasOnIsland and not isInWater() and not State.atSea then
+						Builtin.saveLobbySpot(root.CFrame)
+					end
+					State.phase = "Fishing"
+					State.wasOnIsland = true
+					if State.atSea then Builtin.removeSeaPlatform() end
+					local flatDist = (Vector3.new(root.Position.X, 0, root.Position.Z)
+						- Vector3.new(landing.Position.X, 0, landing.Position.Z)).Magnitude
+					local boatParked = State.travelByBoat and flatDist < 150
+					if not boatParked and (root.Position - landing.Position).Magnitude > FISHING_TELEPORT_RADIUS then
+						Builtin.travel(landing)
+					end
+					setAutoFish(true, reassert)
+					shareIslandLive(landing.Position)
+					setStatus("Status: Fishing on " .. ISLAND_PART_NAME)
+				end
+			else
+				if State.phase ~= "Waiting" then
+					setStatus("Status: Waiting in Lobby - watching for island")
+					State.bestRodChecked = false
+					landingCache, landingPart = nil, nil
+				end
+				State.phase = "Waiting"
+				setAutoFight(false)
+				setAutoFish(false)
+				local humanoid = root.Parent and root.Parent:FindFirstChildOfClass("Humanoid")
+				if humanoid and humanoid.FloorMaterial ~= Enum.Material.Air and not isInWater() and not State.atSea
+					and not humanoid.SeatPart then
+					Builtin.saveLobbySpot(root.CFrame)
+				end
+			end
+		elseif State.phase ~= "Idle" then
+			State.phase = "Idle"
+			State.wasOnIsland = false
+			if State.atSea then Builtin.removeSeaPlatform() end
+			if Builtin.releaseBoat then pcall(Builtin.releaseBoat) end
+			setAutoFish(false)
+			setAutoFight(false)
+			local root = getRoot()
+			if root and root.Anchored then root.Anchored = false end
+			setStatus("Status: Idle")
+		end
+		task.wait(MAIN_LOOP_INTERVAL)
+	end
+end
+local function fastAttackLoop()
+	while State.alive do
+		if (State.farmEnabled or State.raidActive) and State.fastAttack and State.phase == "Fighting" and getRoot() then
+			State.pulsing = true
+			setAutoFight(true, true)
+			task.wait(State.attackDelay)
+			if State.alive and State.fastAttack and State.phase == "Fighting" then
+				setAutoFight(false, true)
+			end
+			task.wait(State.attackDelay)
+		else
+			if State.pulsing then
+				State.pulsing = false
+				State.autoFightOn = nil
+			end
+			task.wait(0.1)
+		end
+	end
+end
+local function fishClickLoop()
+	while State.alive do
+		if fishClickActive and State.farmEnabled and State.phase == "Fishing" and getRoot() then
+			if not anyRodEquipped() then equipRod() end
+			local rod = findEquippedRod()
+			if rod then
+				pcall(function() rod:Activate() end)
+			end
+			task.wait(FISH_CLICK_INTERVAL)
+		else
+			task.wait(0.2)
+		end
+	end
+end
+local function islandScanLoop()
+	while State.alive do
+		if State.farmEnabled and not State.raidActive and workspace.StreamingEnabled then
+			local zone = findZone(true)
+			if not (zone and findIslandPart(zone)) then
+				if State.islandUp then
+					streamInIsland() -- compass says it's up: keep loading until found
+				elseif State.phase == "Waiting" and Builtin.remoteIslandPos
+					and os.clock() - (Builtin.remoteIslandPosAt or -math.huge) < 600
+					and os.clock() - State.lastProbe > 2 then
+					State.lastProbe = os.clock()
+					setStatus("Status: Server reported the island - loading it")
+					requestStreamAround(Builtin.remoteIslandPos)
+				elseif State.phase == "Waiting" and readIslandLive() and os.clock() - State.lastProbe > 2 then
+					State.lastProbe = os.clock()
+					local live = readIslandLive() :: Vector3
+					setStatus("Status: Island found by another account - loading it")
+					requestStreamAround(live)
+				elseif State.phase == "Waiting" and os.clock() - State.lastProbe > ISLAND_PROBE_INTERVAL then
+					State.lastProbe = os.clock()
+					streamInIsland()
+					if State.phase == "Waiting" then
+						setStatus("Status: Waiting in Lobby - watching for island")
+					end
+				end
+			end
+		end
+		task.wait(1)
+	end
+end
+print(("[DagonHub] Loaded. Click method: %s | StreamingEnabled: %s")
+	:format(clickMethodName(), tostring(workspace.StreamingEnabled)))
+local function antiDrownLoop()
+	local wetSince: number? = nil
+	local lastStuckWarn = -math.huge
+	while State.alive do
+		if State.farmEnabled and os.clock() - (State.masterTickAt or os.clock()) > 15
+			and os.clock() - lastStuckWarn > 30 then
+			lastStuckWarn = os.clock()
+			warn(("[DagonHub] Main loop hasn't ticked for %ds - stuck at step: %s"):format(
+				math.floor(os.clock() - State.masterTickAt), tostring(State.masterStep)))
+		end
+		if State.farmEnabled and not State.raidActive and State.phase ~= "Returning"
+			and State.phase ~= "Sailing" and isInWater() then
+			wetSince = wetSince or os.clock()
+			if os.clock() - (wetSince :: number) > 0.6 then
+				local root = getRoot()
+				local landing = getIslandLandingCFrame()
+				if root and State.travelByBoat then
+					warn("[DagonHub] In the water - back into the boat")
+					Builtin.travel(landing or CFrame.new(root.Position))
+				elseif root and landing then
+					warn("[DagonHub] In the water - back onto the island")
+					root.AssemblyLinearVelocity = Vector3.zero
+					root.CFrame = landing
+				else
+					State.wasOnIsland = false
+					State.awaitCompassReset = true
+					State.leftIslandAt = os.clock()
+					if State.waitAtSea then
+						warn("[DagonHub] In the water and no island - standing above the water")
+						hoverAt(root and root.Position or Vector3.zero)
+					else
+						warn("[DagonHub] In the water and no island - going to the lobby")
+						Builtin.goToLobby()
+					end
+					State.phase = "Waiting"
+				end
+				wetSince = nil
+				task.wait(1.5)
+			end
+		else
+			wetSince = nil
+		end
+		task.wait(0.3)
+	end
+end
+local function supervise(name: string, fn: () -> ())
+	task.spawn(function()
+		while State.alive do
+			local ok, err = xpcall(fn, function(e)
+				return tostring(e) .. "\n" .. debug.traceback()
+			end)
+			if not State.alive then break end
+			warn(("[DagonHub] %s crashed - restarting: %s"):format(name, ok and "returned" or tostring(err)))
+			task.wait(1)
+		end
+	end)
+end
+supervise("Master loop", masterLoop)
+supervise("Fast attack loop", fastAttackLoop)
+supervise("Fish click loop", fishClickLoop)
+supervise("Island scan loop", islandScanLoop)
+supervise("Raid loop", raidLoop)
+supervise("Boss loop", bossLoop)
+supervise("Anti-drown", antiDrownLoop)
+if CFG.RAID_LEARN_ON_START then
+	task.spawn(function()
+		task.wait(2)
+		learnRaidSpots(false)
+	end)
+end
+local function shutdown()
+	if not State.alive then return end
+	State.alive = false
+	State.farmEnabled = false
+	fishClickActive = false
+	pcall(Builtin.removeSeaPlatform)
+	if Builtin.releaseBoat then pcall(Builtin.releaseBoat) end
+	setAutoFish(false, true)
+	setAutoFight(false, true)
+	for _, conn in connections do
+		conn:Disconnect()
+	end
+	table.clear(connections)
+	closeAnimation()
+end
+closeButton.MouseButton1Click:Connect(shutdown)
+screenGui.Destroying:Connect(function()
+	State.alive = false
+end)
