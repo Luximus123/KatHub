@@ -100,78 +100,154 @@ if not (function(): boolean
 		end
 		warn("[KatHub] Saved key rejected: " .. msg)
 	end
-	local parent: Instance = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
-	pcall(function()
-		if type(env.gethui) == "function" then parent = env.gethui() else parent = game:GetService("CoreGui") end
-	end)
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "KatHubKey"
-	gui.ResetOnSpawn = false
-	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	gui.Parent = parent
+	local TweenService = game:GetService("TweenService")
+	local UIS = game:GetService("UserInputService")
+	local C = {
+		Bg = Color3.fromRGB(15, 15, 18), Row = Color3.fromRGB(25, 25, 30), Line = Color3.fromRGB(38, 38, 45),
+		Accent = Color3.fromRGB(88, 178, 156), Text = Color3.fromRGB(226, 226, 230),
+		Sub = Color3.fromRGB(128, 128, 138), Dim = Color3.fromRGB(84, 84, 94), Danger = Color3.fromRGB(214, 88, 88),
+	}
+	local function tween(o: Instance, t: number, props: { [string]: any }, style: Enum.EasingStyle?)
+		local tw = TweenService:Create(o, TweenInfo.new(t, style or Enum.EasingStyle.Quint, Enum.EasingDirection.Out), props)
+		tw:Play()
+		return tw
+	end
 	local function make(class: string, props: { [string]: any }): any
 		local o = Instance.new(class)
 		for p, v in props do (o :: any)[p] = v end
 		return o
 	end
-	local frame = make("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromOffset(280, 132), BackgroundColor3 = Color3.fromRGB(18, 18, 22), Parent = gui,
+	local parent: Instance = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+	pcall(function()
+		if type(env.gethui) == "function" then parent = env.gethui() else parent = game:GetService("CoreGui") end
+	end)
+	local gui = make("ScreenGui", { Name = "KatHubKey", ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+		IgnoreGuiInset = true, Parent = parent })
+	local win = make("CanvasGroup", {
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(300, 156),
+		BackgroundColor3 = C.Bg, GroupTransparency = 1, Parent = gui,
 	})
-	make("UICorner", { CornerRadius = UDim.new(0, 6), Parent = frame })
-	make("UIStroke", { Color = Color3.fromRGB(60, 60, 70), Thickness = 1, Parent = frame })
+	make("UICorner", { CornerRadius = UDim.new(0, 6), Parent = win })
+	make("UIStroke", { Color = C.Line, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = win })
+	local scale = make("UIScale", { Scale = 0.96, Parent = win })
+	local header = make("Frame", { BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 34), Parent = win })
+	local dot = make("Frame", { BackgroundColor3 = C.Accent, Position = UDim2.fromOffset(14, 14),
+		Size = UDim2.fromOffset(6, 6), Parent = header })
+	make("UICorner", { CornerRadius = UDim.new(1, 0), Parent = dot })
 	make("TextLabel", {
-		Text = "KATHUB", Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = Color3.fromRGB(235, 235, 240),
+		Text = "KATHUB", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C.Text,
 		TextXAlignment = Enum.TextXAlignment.Left, BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(12, 8), Size = UDim2.new(1, -40, 0, 18), Parent = frame,
+		Position = UDim2.fromOffset(27, 0), Size = UDim2.new(1, -60, 1, 0), Parent = header,
 	})
 	local close = make("TextButton", {
-		Text = "x", Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = Color3.fromRGB(150, 150, 160),
-		BackgroundTransparency = 1, Position = UDim2.new(1, -26, 0, 6), Size = UDim2.fromOffset(20, 20), Parent = frame,
+		Text = "×", Font = Enum.Font.GothamMedium, TextSize = 16, TextColor3 = C.Dim, AutoButtonColor = false,
+		BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, 5),
+		Size = UDim2.fromOffset(24, 24), Parent = header,
 	})
+	make("Frame", { BackgroundColor3 = C.Line, BorderSizePixel = 0, Position = UDim2.fromOffset(0, 34),
+		Size = UDim2.new(1, 0, 0, 1), Parent = win })
+	make("TextLabel", {
+		Text = "Enter your key to continue", Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = C.Sub,
+		TextXAlignment = Enum.TextXAlignment.Left, BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(14, 44), Size = UDim2.new(1, -28, 0, 14), Parent = win,
+	})
+	local field = make("Frame", { BackgroundColor3 = C.Row, Position = UDim2.fromOffset(14, 64),
+		Size = UDim2.new(1, -28, 0, 30), Parent = win })
+	make("UICorner", { CornerRadius = UDim.new(0, 4), Parent = field })
+	local fieldStroke = make("UIStroke", { Color = C.Line, Thickness = 1,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = field })
 	local box = make("TextBox", {
-		Text = "", PlaceholderText = "enter your key", ClearTextOnFocus = false,
-		Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Color3.fromRGB(235, 235, 240),
-		PlaceholderColor3 = Color3.fromRGB(110, 110, 120), BackgroundColor3 = Color3.fromRGB(30, 30, 36),
-		Position = UDim2.fromOffset(12, 34), Size = UDim2.new(1, -24, 0, 28), Parent = frame,
+		Text = "", PlaceholderText = "KAT-XXXX-XXXX-XXXX", ClearTextOnFocus = false,
+		Font = Enum.Font.Code, TextSize = 12, TextColor3 = C.Text, PlaceholderColor3 = C.Dim,
+		TextXAlignment = Enum.TextXAlignment.Left, BackgroundTransparency = 1, ClipsDescendants = true,
+		Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -20, 1, 0), Parent = field,
 	})
-	make("UICorner", { CornerRadius = UDim.new(0, 4), Parent = box })
-	local submit = make("TextButton", {
-		Text = "Check key", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Color3.fromRGB(15, 15, 18),
-		BackgroundColor3 = Color3.fromRGB(235, 235, 240), AutoButtonColor = true,
-		Position = UDim2.fromOffset(12, 70), Size = UDim2.new(1, -24, 0, 26), Parent = frame,
+	local button = make("TextButton", {
+		Text = "Continue", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = C.Bg, AutoButtonColor = false,
+		BackgroundColor3 = C.Accent, Position = UDim2.fromOffset(14, 102), Size = UDim2.new(1, -28, 0, 28), Parent = win,
 	})
-	make("UICorner", { CornerRadius = UDim.new(0, 4), Parent = submit })
+	make("UICorner", { CornerRadius = UDim.new(0, 4), Parent = button })
 	local status = make("TextLabel", {
-		Text = saved ~= "" and "Saved key no longer works - enter a new one" or "Enter your key to load the hub",
-		Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = Color3.fromRGB(150, 150, 160),
-		BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 102), Size = UDim2.new(1, -24, 0, 20), Parent = frame,
+		Text = saved ~= "" and "Your saved key stopped working" or "", Font = Enum.Font.Gotham, TextSize = 10,
+		TextColor3 = saved ~= "" and C.Danger or C.Sub, BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(14, 134), Size = UDim2.new(1, -28, 0, 14), Parent = win,
 	})
+	local bar = make("Frame", { BackgroundColor3 = C.Accent, BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.new(0, 0, 1, 0), Size = UDim2.new(0, 0, 0, 2), Parent = win })
+	tween(win, 0.35, { GroupTransparency = 0 })
+	tween(scale, 0.35, { Scale = 1 })
+	local accentHover = C.Accent:Lerp(Color3.new(1, 1, 1), 0.12)
+	button.MouseEnter:Connect(function() tween(button, 0.15, { BackgroundColor3 = accentHover }) end)
+	button.MouseLeave:Connect(function() tween(button, 0.15, { BackgroundColor3 = C.Accent }) end)
+	close.MouseEnter:Connect(function() tween(close, 0.15, { TextColor3 = C.Text }) end)
+	close.MouseLeave:Connect(function() tween(close, 0.15, { TextColor3 = C.Dim }) end)
+	box.Focused:Connect(function() tween(fieldStroke, 0.2, { Color = C.Accent }) end)
+	box.FocusLost:Connect(function() tween(fieldStroke, 0.2, { Color = C.Line }) end)
+	local dragging, dragStart, startPos = false, Vector2.zero, win.Position
+	header.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging, dragStart, startPos = true, input.Position, win.Position
+		end
+	end)
+	UIS.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local d = input.Position - dragStart
+			win.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		end
+	end)
+	UIS.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end)
+	local function shake()
+		local base = win.Position
+		for _, dx in { 6, -5, 4, -3, 2, 0 } do
+			tween(win, 0.04, { Position = base + UDim2.fromOffset(dx, 0) }, Enum.EasingStyle.Sine).Completed:Wait()
+		end
+	end
 	local result: boolean? = nil
 	local busy = false
 	local function try()
 		if busy then return end
 		busy = true
-		status.Text = "Checking..."
-		status.TextColor3 = Color3.fromRGB(150, 150, 160)
 		local key = string.gsub(box.Text, "%s", "")
+		button.Text = "Checking..."
+		status.Text = ""
+		bar.Size = UDim2.new(0, 0, 0, 2)
+		tween(bar, 1.2, { Size = UDim2.new(0.8, 0, 0, 2) }, Enum.EasingStyle.Sine)
 		local ok, msg = check(key)
 		if ok then
 			saveKey(key)
-			status.Text = "Key OK - loading KatHub"
-			status.TextColor3 = Color3.fromRGB(90, 200, 120)
 			print("[KatHub] Key OK (" .. msg .. ")")
-			task.wait(0.4)
+			tween(bar, 0.2, { Size = UDim2.new(1, 0, 0, 2) })
+			button.Text = "Welcome"
+			status.TextColor3 = C.Accent
+			status.Text = msg
+			task.wait(0.45)
+			tween(scale, 0.25, { Scale = 0.97 })
+			tween(win, 0.25, { GroupTransparency = 1 }).Completed:Wait()
 			result = true
 		else
+			tween(bar, 0.2, { Size = UDim2.new(0, 0, 0, 2) })
+			button.Text = "Continue"
+			status.TextColor3 = C.Danger
 			status.Text = msg
-			status.TextColor3 = Color3.fromRGB(230, 90, 90)
+			tween(fieldStroke, 0.15, { Color = C.Danger })
+			shake()
+			task.delay(1.2, function()
+				if not box:IsFocused() then tween(fieldStroke, 0.3, { Color = C.Line }) end
+			end)
 		end
 		busy = false
 	end
-	submit.MouseButton1Click:Connect(try)
+	button.MouseButton1Click:Connect(try)
 	box.FocusLost:Connect(function(enter) if enter then try() end end)
-	close.MouseButton1Click:Connect(function() result = false end)
+	close.MouseButton1Click:Connect(function()
+		tween(scale, 0.2, { Scale = 0.97 })
+		tween(win, 0.2, { GroupTransparency = 1 }).Completed:Wait()
+		result = false
+	end)
 	while result == nil do task.wait(0.1) end
 	gui:Destroy()
 	return result == true
@@ -312,7 +388,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.21.1 (key system)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.22 (new key screen)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
