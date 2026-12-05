@@ -1,4 +1,183 @@
 -- KatHub - load with: loadstring(game:HttpGet("<raw github url>"))()
+if not (function(): boolean
+	local KEYS_URL = "https://raw.githubusercontent.com/Luximus123/KatHub/refs/heads/main/keys.json"
+	local KEY_PATH = "DagonHub/key.txt"
+	local env = getfenv() :: any
+	local Http = game:GetService("HttpService")
+	local function sha256(msg: string): string
+		local band, bor, bxor, bnot, rrotate, rshift, lshift =
+			bit32.band, bit32.bor, bit32.bxor, bit32.bnot, bit32.rrotate, bit32.rshift, bit32.lshift
+		local k = {
+			0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+			0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+			0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+			0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+			0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+			0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+			0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+			0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+		}
+		local h = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 }
+		local len = #msg
+		msg = msg .. "\128" .. string.rep("\0", (55 - len) % 64)
+		local bits = len * 8
+		for i = 7, 0, -1 do
+			msg = msg .. string.char(math.floor(bits / 2 ^ (8 * i)) % 256)
+		end
+		local w = {}
+		for chunk = 1, #msg, 64 do
+			for i = 0, 15 do
+				local a, b, c, d = string.byte(msg, chunk + i * 4, chunk + i * 4 + 3)
+				w[i] = bor(lshift(a, 24), lshift(b, 16), lshift(c, 8), d)
+			end
+			for i = 16, 63 do
+				local s0 = bxor(rrotate(w[i - 15], 7), rrotate(w[i - 15], 18), rshift(w[i - 15], 3))
+				local s1 = bxor(rrotate(w[i - 2], 17), rrotate(w[i - 2], 19), rshift(w[i - 2], 10))
+				w[i] = band(w[i - 16] + s0 + w[i - 7] + s1, 0xffffffff)
+			end
+			local a, b, c, d, e, f, g, hh = h[1], h[2], h[3], h[4], h[5], h[6], h[7], h[8]
+			for i = 0, 63 do
+				local S1 = bxor(rrotate(e, 6), rrotate(e, 11), rrotate(e, 25))
+				local ch = bxor(band(e, f), band(bnot(e), g))
+				local t1 = band(hh + S1 + ch + k[i + 1] + w[i], 0xffffffff)
+				local S0 = bxor(rrotate(a, 2), rrotate(a, 13), rrotate(a, 22))
+				local maj = bxor(band(a, b), band(a, c), band(b, c))
+				local t2 = band(S0 + maj, 0xffffffff)
+				hh, g, f, e, d, c, b, a = g, f, e, band(d + t1, 0xffffffff), c, b, a, band(t1 + t2, 0xffffffff)
+			end
+			h[1] = band(h[1] + a, 0xffffffff); h[2] = band(h[2] + b, 0xffffffff)
+			h[3] = band(h[3] + c, 0xffffffff); h[4] = band(h[4] + d, 0xffffffff)
+			h[5] = band(h[5] + e, 0xffffffff); h[6] = band(h[6] + f, 0xffffffff)
+			h[7] = band(h[7] + g, 0xffffffff); h[8] = band(h[8] + hh, 0xffffffff)
+		end
+		local out = {}
+		for i = 1, 8 do out[i] = string.format("%08x", h[i]) end
+		return table.concat(out)
+	end
+	local function myHwid(): string
+		local ok, id = pcall(function()
+			if type(env.gethwid) == "function" then return env.gethwid() end
+			return game:GetService("RbxAnalyticsService"):GetClientId()
+		end)
+		return ok and tostring(id) or "unknown"
+	end
+	local function check(key: string): (boolean, string)
+		key = string.gsub(key or "", "%s", "")
+		if key == "" then return false, "Enter a key" end
+		local ok, body = pcall(function() return game:HttpGet(KEYS_URL) end)
+		if not ok or type(body) ~= "string" then return false, "Couldn't reach the key server" end
+		local okJson, data = pcall(function() return Http:JSONDecode(body) end)
+		if not okJson or type(data) ~= "table" or type(data.keys) ~= "table" then
+			return false, "Key list is broken - tell the owner"
+		end
+		local hash = sha256(key)
+		for _, entry in data.keys do
+			if type(entry) == "table" and entry.hash == hash then
+				local expires = tonumber(entry.expires) or 0
+				if expires > 0 and os.time() > expires then return false, "This key has expired" end
+				local lock = tostring(entry.hwid or "")
+				if lock ~= "" and lock ~= myHwid() then return false, "This key is locked to another PC" end
+				return true, tostring(entry.note or "valid")
+			end
+		end
+		return false, "Invalid key"
+	end
+	local function saveKey(key: string)
+		pcall(function()
+			if type(env.isfolder) == "function" and not env.isfolder("DagonHub") then env.makefolder("DagonHub") end
+			env.writefile(KEY_PATH, key)
+		end)
+	end
+	local saved = ""
+	pcall(function()
+		if type(env.isfile) == "function" and env.isfile(KEY_PATH) then saved = env.readfile(KEY_PATH) end
+	end)
+	if saved ~= "" then
+		local ok, msg = check(saved)
+		if ok then
+			print("[KatHub] Key OK (" .. msg .. ")")
+			return true
+		end
+		warn("[KatHub] Saved key rejected: " .. msg)
+	end
+	local parent: Instance = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+	pcall(function()
+		if type(env.gethui) == "function" then parent = env.gethui() else parent = game:GetService("CoreGui") end
+	end)
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "KatHubKey"
+	gui.ResetOnSpawn = false
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	gui.Parent = parent
+	local function make(class: string, props: { [string]: any }): any
+		local o = Instance.new(class)
+		for p, v in props do (o :: any)[p] = v end
+		return o
+	end
+	local frame = make("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+		Size = UDim2.fromOffset(280, 132), BackgroundColor3 = Color3.fromRGB(18, 18, 22), Parent = gui,
+	})
+	make("UICorner", { CornerRadius = UDim.new(0, 6), Parent = frame })
+	make("UIStroke", { Color = Color3.fromRGB(60, 60, 70), Thickness = 1, Parent = frame })
+	make("TextLabel", {
+		Text = "KATHUB", Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = Color3.fromRGB(235, 235, 240),
+		TextXAlignment = Enum.TextXAlignment.Left, BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(12, 8), Size = UDim2.new(1, -40, 0, 18), Parent = frame,
+	})
+	local close = make("TextButton", {
+		Text = "x", Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = Color3.fromRGB(150, 150, 160),
+		BackgroundTransparency = 1, Position = UDim2.new(1, -26, 0, 6), Size = UDim2.fromOffset(20, 20), Parent = frame,
+	})
+	local box = make("TextBox", {
+		Text = "", PlaceholderText = "enter your key", ClearTextOnFocus = false,
+		Font = Enum.Font.GothamMedium, TextSize = 12, TextColor3 = Color3.fromRGB(235, 235, 240),
+		PlaceholderColor3 = Color3.fromRGB(110, 110, 120), BackgroundColor3 = Color3.fromRGB(30, 30, 36),
+		Position = UDim2.fromOffset(12, 34), Size = UDim2.new(1, -24, 0, 28), Parent = frame,
+	})
+	make("UICorner", { CornerRadius = UDim.new(0, 4), Parent = box })
+	local submit = make("TextButton", {
+		Text = "Check key", Font = Enum.Font.GothamBold, TextSize = 12, TextColor3 = Color3.fromRGB(15, 15, 18),
+		BackgroundColor3 = Color3.fromRGB(235, 235, 240), AutoButtonColor = true,
+		Position = UDim2.fromOffset(12, 70), Size = UDim2.new(1, -24, 0, 26), Parent = frame,
+	})
+	make("UICorner", { CornerRadius = UDim.new(0, 4), Parent = submit })
+	local status = make("TextLabel", {
+		Text = saved ~= "" and "Saved key no longer works - enter a new one" or "Enter your key to load the hub",
+		Font = Enum.Font.GothamMedium, TextSize = 11, TextColor3 = Color3.fromRGB(150, 150, 160),
+		BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 102), Size = UDim2.new(1, -24, 0, 20), Parent = frame,
+	})
+	local result: boolean? = nil
+	local busy = false
+	local function try()
+		if busy then return end
+		busy = true
+		status.Text = "Checking..."
+		status.TextColor3 = Color3.fromRGB(150, 150, 160)
+		local key = string.gsub(box.Text, "%s", "")
+		local ok, msg = check(key)
+		if ok then
+			saveKey(key)
+			status.Text = "Key OK - loading KatHub"
+			status.TextColor3 = Color3.fromRGB(90, 200, 120)
+			print("[KatHub] Key OK (" .. msg .. ")")
+			task.wait(0.4)
+			result = true
+		else
+			status.Text = msg
+			status.TextColor3 = Color3.fromRGB(230, 90, 90)
+		end
+		busy = false
+	end
+	submit.MouseButton1Click:Connect(try)
+	box.FocusLost:Connect(function(enter) if enter then try() end end)
+	close.MouseButton1Click:Connect(function() result = false end)
+	while result == nil do task.wait(0.1) end
+	gui:Destroy()
+	return result == true
+end)() then
+	return
+end
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ISLAND_FOLDER_NAME = "SeaBossZone"    -- folder in workspace
 local ISLAND_PART_NAME   = "SeaBossIsland"  -- the block inside it you land on
@@ -133,7 +312,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.20.1 (castle webhook fix)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.21 (key system)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
