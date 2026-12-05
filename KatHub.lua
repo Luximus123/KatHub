@@ -133,7 +133,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.20 (KatHub github)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.20.1 (castle webhook fix)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -4619,6 +4619,7 @@ local function buildWebhook()
 		end
 		return name, mult
 	end
+	local runPotions: { [string]: number } = {}
 	local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
 	local function onRemote(name: string, fn: (...any) -> ())
 		local r = remotes and remotes:FindFirstChild(name)
