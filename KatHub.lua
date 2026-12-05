@@ -64,7 +64,7 @@ if not (function(): boolean
 	local function check(key: string): (boolean, string)
 		key = string.gsub(key or "", "%s", "")
 		if key == "" then return false, "Enter a key" end
-		local ok, body = pcall(function() return game:HttpGet(KEYS_URL) end)
+		local ok, body = pcall(function() return game:HttpGet(KEYS_URL .. "?t=" .. tostring(os.time())) end)
 		if not ok or type(body) ~= "string" then return false, "Couldn't reach the key server" end
 		local okJson, data = pcall(function() return Http:JSONDecode(body) end)
 		if not okJson or type(data) ~= "table" or type(data.keys) ~= "table" then
@@ -312,7 +312,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.21 (key system)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.21.1 (key system)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
