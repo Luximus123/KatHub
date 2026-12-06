@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.27 (fish nonstop)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.28 (one copy only, direct island tp)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -4705,65 +4705,118 @@ local function buildConfigTab()
 end
 Builtin.buildTeleportTab = function()
 	local ISLANDS = { "Abandoned Island", "Twin Beaches", "Windmill Isle", "Sky Quarry" }
-	local function worldsGui(): Instance?
-		return PlayerGui:FindFirstChild(WORLDS_GUI_NAME)
+	local Http = game:GetService("HttpService")
+	local env = getfenv() :: any
+	local SPOTS_PATH = "DagonHub/island_tp.json"
+	local saved: { [string]: { number } } = {}
+	pcall(function()
+		if type(env.isfile) == "function" and env.isfile(SPOTS_PATH) then
+			saved = Http:JSONDecode(env.readfile(SPOTS_PATH))
+		end
+	end)
+	local function saveSpot(name: string, pos: Vector3)
+		saved[name] = { pos.X, pos.Y, pos.Z }
+		pcall(function() env.writefile(SPOTS_PATH, Http:JSONEncode(saved)) end)
 	end
-	local function islandsTabButton(): GuiObject?
-		local wg = worldsGui()
-		if not wg then return nil end
-		for _, d in wg:GetDescendants() do
-			if d:IsA("GuiButton") then
-				local t = getText(d)
-				if (t and normalize(t) == normalize("Islands")) or normalize(d.Name) == normalize("Islands") then
-					return d
-				end
-				for _, c in d:GetChildren() do
-					if c:IsA("TextLabel") and normalize(c.Text) == normalize("Islands") then return d end
-				end
+	local KEYWORDS = {
+		["Abandoned Island"] = { "ABANDONEDISLAND", "ABANDONED" },
+		["Twin Beaches"] = { "TWINBEACHES", "TWINBEACH" },
+		["Windmill Isle"] = { "WINDMILLISLE", "WINDMILL" },
+		["Sky Quarry"] = { "SKYQUARRY" },
+	}
+	local function centerOf(obj: Instance): Vector3?
+		if obj:IsA("BasePart") then return obj.Position end
+		if obj:IsA("Model") then
+			local ok, cf = pcall(function() return (obj :: Model):GetBoundingBox() end)
+			if ok then return cf.Position end
+		end
+		if obj:IsA("BillboardGui") then
+			local a = obj.Adornee or obj.Parent
+			if a and a:IsA("BasePart") then return a.Position end
+			if a and a:IsA("Attachment") then return a.WorldPosition end
+		end
+		if obj:IsA("Folder") or obj:IsA("Model") then
+			local sum, n = Vector3.zero, 0
+			for _, d in obj:GetDescendants() do
+				if d:IsA("BasePart") then sum += d.Position n += 1 end
+				if n >= 200 then break end
 			end
+			if n > 0 then return sum / n end
 		end
 		return nil
 	end
-	local function hideWorldsMenu()
-		local wg = worldsGui()
-		local frame = wg and wg:FindFirstChild("WorldsFrame")
-		if frame and frame:IsA("GuiObject") then frame.Visible = false end
+	local function findIslandSpot(name: string): Vector3?
+		local keys = KEYWORDS[name] or { normalize(name) }
+		local best: Vector3? = nil
+		local own = PlayerGui:FindFirstChild(GUI_NAME)
+		for i, obj in workspace:GetDescendants() do
+			if i % 5000 == 0 then task.wait() end
+			if not obj:IsDescendantOf(Players) and not (own and obj:IsDescendantOf(own)) then
+				local n = normalize(obj.Name)
+				local hit = false
+				for _, k in keys do
+					if n == k or (#k >= 8 and string.find(n, k, 1, true)) then hit = true break end
+				end
+				if not hit and obj:IsA("TextLabel") and normalize(obj.Text) == normalize(name) then
+					local bb = obj:FindFirstAncestorOfClass("BillboardGui")
+					if bb then obj = bb hit = true end
+				end
+				if hit then
+					local p = centerOf(obj)
+					if p then
+						best = p
+						if obj:IsA("Model") or obj:IsA("Folder") then break end -- the island itself: best match
+					end
+				end
+			end
+		end
+		return best
+	end
+	local function groundAt(pos: Vector3): Vector3
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		local char = LocalPlayer.Character
+		params.FilterDescendantsInstances = char and { char } or {}
+		local hit = workspace:Raycast(pos + Vector3.new(0, 400, 0), Vector3.new(0, -800, 0), params)
+		if hit and hit.Instance ~= workspace.Terrain then
+			return hit.Position + Vector3.new(0, 4, 0)
+		end
+		return pos + Vector3.new(0, 6, 0)
 	end
 	local function goToIsland(name: string)
 		if State.raidActive then setStatus("Can't teleport during a raid") return end
-		setStatus("Teleporting to " .. name .. "...")
-		local wg = worldsGui()
-		if not wg then setStatus("Worlds menu not found") return end
-		local button = findButtonNear(wg, name, WORLD_TELEPORT_BUTTON)
-		if not button then
-			local open = findWorldsOpenButton()
-			if open then clickAnywhere(open) task.wait(WORLDS_MENU_OPEN_DELAY) end
-			local tab = islandsTabButton()
-			if tab then clickAnywhere(tab) end
-			local deadline = os.clock() + 3
-			repeat
-				task.wait(0.25)
-				button = findButtonNear(wg, name, WORLD_TELEPORT_BUTTON)
-			until button or os.clock() > deadline
+		local root = getRoot()
+		if not root then return end
+		setStatus("Finding " .. name .. "...")
+		local pos = findIslandSpot(name)
+		if pos then
+			saveSpot(name, pos)
+		elseif saved[name] then
+			local v = saved[name]
+			pos = Vector3.new(v[1], v[2], v[3])
 		end
-		if not button then
-			warn("[DagonHub] Island teleport: no Teleport button found for " .. name)
-			setStatus("Couldn't find " .. name .. " in the Islands tab")
-			hideWorldsMenu()
+		if not pos then
+			warn("[DagonHub] Island teleport: couldn't find " .. name .. " in the map (not loaded yet?)")
+			setStatus("Couldn't find " .. name .. " - get near it once so it's saved")
 			return
 		end
-		print(("[DagonHub] Island teleport: %s via %s"):format(name, button:GetFullName()))
-		clickAnywhere(button)
-		task.wait(1.5)
-		hideWorldsMenu()
-		setStatus("Teleported to " .. name .. (if State.farmEnabled then " (Master Farm is on - it will move you for the next island)" else ""))
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.Anchored = true
+		root.CFrame = CFrame.new(pos + Vector3.new(0, 30, 0))
+		requestStreamAround(pos)
+		task.wait(1)
+		local landing = groundAt(pos)
+		root.CFrame = CFrame.new(landing)
+		root.Anchored = false
+		print(("[DagonHub] Island teleport: %s at %d, %d, %d"):format(name, math.floor(landing.X), math.floor(landing.Y), math.floor(landing.Z)))
+		setStatus("Teleported to " .. name .. (if State.farmEnabled then " (Master Farm will move you for the next island)" else ""))
 	end
 	content = Builtin.teleportPage
 	sectionHeader("Islands")
 	for _, name in ISLANDS do
 		local row = buttonRow()
 		local b = createButton(row, name, false, UDim2.fromScale(1, 0))
-		withHint(b, "Teleport to " .. name .. " (uses the game's Islands menu)")
+		withHint(b, "Teleport straight onto " .. name)
 		track(b.MouseButton1Click:Connect(function()
 			task.spawn(goToIsland, name)
 		end))
@@ -6252,7 +6305,7 @@ local function masterLoop()
 						setStatus("Status: Compass up - locating " .. ISLAND_PART_NAME .. "...")
 					end
 					State.phase = "Locating"
-					setAutoFish(CFG.FISH_WHILE_WAITING)
+					setAutoFish(CFG.FISH_WHILE_WAITING, reassert)
 					local pos = Builtin.remoteIslandPos
 					if pos and os.clock() - (Builtin.remoteIslandPosAt or -math.huge) < 600
 						and os.clock() - (State.lastBlindHop or 0) > 6 then
@@ -6299,7 +6352,7 @@ local function masterLoop()
 				end
 				State.phase = "Waiting"
 				setAutoFight(false)
-				setAutoFish(CFG.FISH_WHILE_WAITING)
+				setAutoFish(CFG.FISH_WHILE_WAITING, reassert)
 				local humanoid = root.Parent and root.Parent:FindFirstChildOfClass("Humanoid")
 				if humanoid and humanoid.FloorMaterial ~= Enum.Material.Air and not isInWater() and not State.atSea
 					and not humanoid.SeatPart then
@@ -6551,6 +6604,33 @@ do
 			if t and State.alive and not t.get() then
 				print("[DagonHub] Resuming Master Farm after self-restart")
 				t.set(true)
+			end
+		end)
+	end
+end
+do
+	local env = getfenv() :: any
+	if type(env.getgenv) == "function" then
+		local g = env.getgenv()
+		local token = tostring(os.clock()) .. "-" .. tostring(math.random(1, 1e9))
+		if type(g.KatHubStop) == "function" then
+			print("[DagonHub] Stopping the older KatHub copy")
+			pcall(g.KatHubStop)
+		end
+		g.KatHubToken = token
+		g.KatHubStop = function()
+			shutdown()
+			pcall(function() screenGui:Destroy() end)
+		end
+		task.spawn(function()
+			while State.alive do
+				task.wait(1)
+				if g.KatHubToken ~= token then
+					warn("[DagonHub] A newer KatHub copy started - this one stops")
+					shutdown()
+					pcall(function() screenGui:Destroy() end)
+					break
+				end
 			end
 		end)
 	end
