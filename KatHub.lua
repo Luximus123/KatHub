@@ -296,6 +296,10 @@ CFG.BOAT_PARK_CLEARANCE = 0.5                 -- "Boat mode": gap between the hu
 CFG.BOAT_HOP_DISTANCE  = 150
 CFG.BOAT_SINK_INTO_ISLAND = false             -- Boat mode: always sink the boat so the driver seat sits ON the sand (otherwise only when Dagon says "get on the raft")
 CFG.BOAT_FLOAT_AT_ISLAND  = true
+CFG.SELF_RESTART          = true
+CFG.STUCK_LOOP_SECONDS    = 60
+CFG.STUCK_AWAY_SECONDS    = 120               -- ...island is up but you've been away from it this long
+CFG.RESTART_EVERY_MINUTES = 60
 CFG.WEBHOOK_MAX_CARDS     = 40
 CFG.WATER_LEVEL           = 6
 CFG.BOAT_SEAT_ABOVE_SAND  = 1.5
@@ -398,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.22.1 (key in loader)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.23 (self-restart when stuck)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -410,6 +414,11 @@ do
 			if type(env.isfolder) == "function" and not env.isfolder("DagonHub") then
 				env.makefolder("DagonHub")
 			end
+			pcall(function()
+				if type(env.isfile) == "function" and env.isfile(LOG_PATH) then
+					env.writefile((string.gsub(LOG_PATH, "%.txt$", "_prev.txt")), env.readfile(LOG_PATH))
+				end
+			end)
 			env.writefile(LOG_PATH, ("=== KatHub %s - session %s ===\n"):format(SCRIPT_VERSION, os.date("%Y-%m-%d %H:%M:%S")))
 		end)
 	end
@@ -3055,6 +3064,7 @@ local function createToggle(title: string, description: string, default: boolean
 		onChanged(value)
 	end))
 	render(false)
+	Builtin.toggles = toggleRegistry
 	toggleRegistry[title] = {
 		get = function() return value end,
 		set = function(v: boolean)
@@ -6284,7 +6294,32 @@ print(("[DagonHub] Loaded. Click method: %s | StreamingEnabled: %s")
 local function antiDrownLoop()
 	local wetSince: number? = nil
 	local lastStuckWarn = -math.huge
+	local awaySince: number? = nil
+	local startedAt = os.clock()
 	while State.alive do
+		if CFG.SELF_RESTART and State.farmEnabled and Builtin.selfRestart and not State.raidActive then
+			local frozen = os.clock() - (State.masterTickAt or os.clock())
+			if frozen > CFG.STUCK_LOOP_SECONDS then
+				Builtin.selfRestart(("main loop frozen for %ds at step: %s"):format(math.floor(frozen), tostring(State.masterStep)))
+			end
+			local root = getRoot()
+			local landing = getIslandLandingCFrame()
+			local islandUp = landing ~= nil and State.islandUp and not State.awaitCompassReset
+			local far = root and landing and (root.Position - landing.Position).Magnitude > 250
+			if islandUp and far and State.phase ~= "Sailing" and State.phase ~= "Returning" then
+				awaySince = awaySince or os.clock()
+				if os.clock() - (awaySince :: number) > CFG.STUCK_AWAY_SECONDS then
+					Builtin.selfRestart(("island is up but you've been away from it for %ds (phase %s)")
+						:format(math.floor(os.clock() - (awaySince :: number)), tostring(State.phase)))
+				end
+			else
+				awaySince = nil
+			end
+			if CFG.RESTART_EVERY_MINUTES > 0 and os.clock() - startedAt > CFG.RESTART_EVERY_MINUTES * 60
+				and State.phase ~= "Fighting" and not isDagonSpawned() then
+				Builtin.selfRestart(("scheduled restart after %d minutes"):format(CFG.RESTART_EVERY_MINUTES))
+			end
+		end
 		if State.farmEnabled and os.clock() - (State.masterTickAt or os.clock()) > 15
 			and os.clock() - lastStuckWarn > 30 then
 			lastStuckWarn = os.clock()
@@ -6367,6 +6402,44 @@ local function shutdown()
 	closeAnimation()
 end
 closeButton.MouseButton1Click:Connect(shutdown)
+Builtin.selfRestart = function(reason: string)
+	if State.restarting or not State.alive then return end
+	State.restarting = true
+	warn("[DagonHub] SELF-RESTART: " .. reason)
+	local env = getfenv() :: any
+	local src: string? = nil
+	local url = type(env.getgenv) == "function" and env.getgenv().KatHubURL or nil
+	if type(url) == "string" and url ~= "" then
+		pcall(function() src = game:HttpGet(url .. "?t=" .. tostring(os.time())) end)
+	end
+	if not src and type(env.isfile) == "function" and env.isfile("DagonHub/DagonFarmHub.lua") then
+		pcall(function() src = env.readfile("DagonHub/DagonFarmHub.lua") end)
+	end
+	local fn = src and loadstring(src :: string)
+	if not fn then
+		warn("[DagonHub] Self-restart failed: couldn't load the script again - will retry in 30s")
+		task.delay(30, function() State.restarting = false end)
+		return
+	end
+	if type(env.getgenv) == "function" then env.getgenv().KatHubResume = State.farmEnabled end
+	shutdown()
+	task.wait(1)
+	pcall(function() screenGui:Destroy() end)
+	task.spawn(fn)
+end
+do
+	local env = getfenv() :: any
+	if type(env.getgenv) == "function" and env.getgenv().KatHubResume then
+		env.getgenv().KatHubResume = nil
+		task.delay(3, function()
+			local t = Builtin.toggles and Builtin.toggles["Master Farm"]
+			if t and State.alive and not t.get() then
+				print("[DagonHub] Resuming Master Farm after self-restart")
+				t.set(true)
+			end
+		end)
+	end
+end
 screenGui.Destroying:Connect(function()
 	State.alive = false
 end)
