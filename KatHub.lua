@@ -401,7 +401,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.25.1 (longer island load wait)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.26 (island teleport tab)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -2946,6 +2946,7 @@ local raidPage   = makePage("Raids")
 local visualPage = makePage("Visual")
 local miscPage   = makePage("Misc")
 local configPage = makePage("Config")
+Builtin.teleportPage = makePage("Teleport") -- (Builtin field, not a local: buildUI is near Luau's 200-local limit)
 local content: Instance = farmPage
 hline(WINDOW_H - HINT_H - 1)
 local DEFAULT_HINT = "RightShift hides the menu"
@@ -2981,7 +2982,7 @@ local function addTab(label: string, page: ScrollingFrame)
 		TextColor3 = Theme.Sub,
 		AutoButtonColor = false,
 		BackgroundTransparency = 1,
-		Size = UDim2.new(1 / 6, 0, 1, 0),
+		Size = UDim2.new(1 / 7, 0, 1, 0),
 		LayoutOrder = index,
 		Parent = tabHolder,
 	}) :: TextButton
@@ -3002,6 +3003,7 @@ addTab("Combat", combatPage)
 addTab("Raids", raidPage)
 addTab("Visual", visualPage)
 addTab("Misc", miscPage)
+addTab("TP", Builtin.teleportPage)
 addTab("Config", configPage)
 local order = 0
 local function nextOrder(): number
@@ -4700,6 +4702,74 @@ local function buildConfigTab()
 		end
 	end
 end
+Builtin.buildTeleportTab = function()
+	local ISLANDS = { "Abandoned Island", "Twin Beaches", "Windmill Isle", "Sky Quarry" }
+	local function worldsGui(): Instance?
+		return PlayerGui:FindFirstChild(WORLDS_GUI_NAME)
+	end
+	local function islandsTabButton(): GuiObject?
+		local wg = worldsGui()
+		if not wg then return nil end
+		for _, d in wg:GetDescendants() do
+			if d:IsA("GuiButton") then
+				local t = getText(d)
+				if (t and normalize(t) == normalize("Islands")) or normalize(d.Name) == normalize("Islands") then
+					return d
+				end
+				for _, c in d:GetChildren() do
+					if c:IsA("TextLabel") and normalize(c.Text) == normalize("Islands") then return d end
+				end
+			end
+		end
+		return nil
+	end
+	local function hideWorldsMenu()
+		local wg = worldsGui()
+		local frame = wg and wg:FindFirstChild("WorldsFrame")
+		if frame and frame:IsA("GuiObject") then frame.Visible = false end
+	end
+	local function goToIsland(name: string)
+		if State.raidActive then setStatus("Can't teleport during a raid") return end
+		setStatus("Teleporting to " .. name .. "...")
+		local wg = worldsGui()
+		if not wg then setStatus("Worlds menu not found") return end
+		local button = findButtonNear(wg, name, WORLD_TELEPORT_BUTTON)
+		if not button then
+			local open = findWorldsOpenButton()
+			if open then clickAnywhere(open) task.wait(WORLDS_MENU_OPEN_DELAY) end
+			local tab = islandsTabButton()
+			if tab then clickAnywhere(tab) end
+			local deadline = os.clock() + 3
+			repeat
+				task.wait(0.25)
+				button = findButtonNear(wg, name, WORLD_TELEPORT_BUTTON)
+			until button or os.clock() > deadline
+		end
+		if not button then
+			warn("[DagonHub] Island teleport: no Teleport button found for " .. name)
+			setStatus("Couldn't find " .. name .. " in the Islands tab")
+			hideWorldsMenu()
+			return
+		end
+		print(("[DagonHub] Island teleport: %s via %s"):format(name, button:GetFullName()))
+		clickAnywhere(button)
+		task.wait(1.5)
+		hideWorldsMenu()
+		setStatus("Teleported to " .. name .. (if State.farmEnabled then " (Master Farm is on - it will move you for the next island)" else ""))
+	end
+	content = Builtin.teleportPage
+	sectionHeader("Islands")
+	for _, name in ISLANDS do
+		local row = buttonRow()
+		local b = createButton(row, name, false, UDim2.fromScale(1, 0))
+		withHint(b, "Teleport to " .. name .. " (uses the game's Islands menu)")
+		track(b.MouseButton1Click:Connect(function()
+			task.spawn(goToIsland, name)
+		end))
+	end
+	Builtin.goToIsland = goToIsland
+end
+Builtin.buildTeleportTab()
 local function buildWebhook()
 	local env = getfenv() :: any
 	local Http = game:GetService("HttpService")
