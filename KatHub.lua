@@ -298,8 +298,8 @@ CFG.BOAT_SINK_INTO_ISLAND = false             -- Boat mode: always sink the boat
 CFG.BOAT_FLOAT_AT_ISLAND  = true
 CFG.SELF_RESTART          = true
 CFG.STUCK_LOOP_SECONDS    = 60
-CFG.STUCK_AWAY_SECONDS    = 120               -- ...island is up but you've been away from it this long
-CFG.RESTART_EVERY_MINUTES = 60
+CFG.STUCK_AWAY_SECONDS    = 0                 -- ...island is up but you've been away from it this long
+CFG.RESTART_EVERY_MINUTES = 0
 CFG.WEBHOOK_MAX_CARDS     = 40
 CFG.WATER_LEVEL           = 6
 CFG.BOAT_SEAT_ABOVE_SAND  = 1.5
@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.23.1 (go to island by server position)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.24 (lobby return fix)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -1353,12 +1353,18 @@ if CFG.STREAM_GRID_SWEEP then
 end
 local gridIndex = 0
 local function requestStreamAround(pos: Vector3)
-	local ok, err = pcall(function()
-		LocalPlayer:RequestStreamAroundAsync(pos, CFG.STREAM_REQUEST_TIMEOUT)
+	local done = false
+	task.spawn(function()
+		local ok, err = pcall(function()
+			LocalPlayer:RequestStreamAroundAsync(pos, CFG.STREAM_REQUEST_TIMEOUT)
+		end)
+		if not ok then
+			warnThrottled("stream", "RequestStreamAroundAsync failed: " .. tostring(err))
+		end
+		done = true
 	end)
-	if not ok then
-		warnThrottled("stream", "RequestStreamAroundAsync failed: " .. tostring(err))
-	end
+	local deadline = os.clock() + (tonumber(CFG.STREAM_REQUEST_TIMEOUT) or 3) + 1
+	while not done and os.clock() < deadline do task.wait(0.1) end
 end
 local function positionFromValue(v: any): Vector3?
 	local kind = typeof(v)
@@ -6189,7 +6195,7 @@ local function masterLoop()
 							root.AssemblyLinearVelocity = Vector3.zero
 							root.Anchored = true
 							root.CFrame = CFrame.new(spot)
-							pcall(function() LocalPlayer:RequestStreamAroundAsync(spot, 5) end)
+							requestStreamAround(spot)
 							local untilT = os.clock() + 5
 							while os.clock() < untilT and not getIslandLandingCFrame() do task.wait(0.2) end
 							root.Anchored = false
@@ -6324,7 +6330,7 @@ local function antiDrownLoop()
 			local landing = getIslandLandingCFrame()
 			local islandUp = landing ~= nil and State.islandUp and not State.awaitCompassReset
 			local far = root and landing and (root.Position - landing.Position).Magnitude > 250
-			if islandUp and far and State.phase ~= "Sailing" and State.phase ~= "Returning" then
+			if CFG.STUCK_AWAY_SECONDS > 0 and islandUp and far and State.phase ~= "Sailing" and State.phase ~= "Returning" then
 				awaySince = awaySince or os.clock()
 				if os.clock() - (awaySince :: number) > CFG.STUCK_AWAY_SECONDS then
 					Builtin.selfRestart(("island is up but you've been away from it for %ds (phase %s)")
@@ -6401,7 +6407,13 @@ supervise("Anti-drown", antiDrownLoop)
 if CFG.RAID_LEARN_ON_START then
 	task.spawn(function()
 		task.wait(2)
+		if not State.raidsEnabled then return end
 		learnRaidSpots(false)
+		if not State.raidActive then
+			local wg = PlayerGui:FindFirstChild("WorldsGui")
+			local frame = wg and wg:FindFirstChild("WorldsFrame")
+			if frame and frame:IsA("GuiObject") then frame.Visible = false end
+		end
 	end)
 end
 local function shutdown()
