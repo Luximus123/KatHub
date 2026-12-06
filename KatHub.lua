@@ -88,6 +88,16 @@ if not (function(): boolean
 			env.writefile(KEY_PATH, key)
 		end)
 	end
+	local preset = type(env.getgenv) == "function" and env.getgenv().KatHubKey or nil
+	if type(preset) == "string" and preset ~= "" then
+		local ok, msg = check(preset)
+		if ok then
+			saveKey((string.gsub(preset, "%s", "")))
+			print("[KatHub] Key OK (" .. msg .. ")")
+			return true
+		end
+		warn("[KatHub] Loader key rejected: " .. msg)
+	end
 	local saved = ""
 	pcall(function()
 		if type(env.isfile) == "function" and env.isfile(KEY_PATH) then saved = env.readfile(KEY_PATH) end
@@ -388,7 +398,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.22 (new key screen)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.22.1 (key in loader)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
