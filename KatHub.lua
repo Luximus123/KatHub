@@ -401,7 +401,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.25 (farm restart, no re-execute)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.25.1 (longer island load wait)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6195,7 +6195,7 @@ local function masterLoop()
 							root.Anchored = true
 							root.CFrame = CFrame.new(spot)
 							requestStreamAround(spot)
-							local untilT = os.clock() + 5
+							local untilT = os.clock() + 15
 							while os.clock() < untilT and not getIslandLandingCFrame() do task.wait(0.2) end
 							root.Anchored = false
 						end
