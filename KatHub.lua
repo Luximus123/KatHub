@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.23 (self-restart when stuck)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.23.1 (go to island by server position)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6177,6 +6177,24 @@ local function masterLoop()
 					end
 					State.phase = "Locating"
 					setAutoFish(false)
+					local pos = Builtin.remoteIslandPos
+					if pos and os.clock() - (Builtin.remoteIslandPosAt or -math.huge) < 600
+						and os.clock() - (State.lastBlindHop or 0) > 6 then
+						State.lastBlindHop = os.clock()
+						local spot = Vector3.new(pos.X, 14, pos.Z + 34)
+						if (root.Position - spot).Magnitude > 60 then
+							print(("[DagonHub] Island not loaded yet - going to the server's position %d, %d")
+								:format(math.floor(spot.X), math.floor(spot.Z)))
+							setStatus("Status: Going to the island (loading it in)...")
+							root.AssemblyLinearVelocity = Vector3.zero
+							root.Anchored = true
+							root.CFrame = CFrame.new(spot)
+							pcall(function() LocalPlayer:RequestStreamAroundAsync(spot, 5) end)
+							local untilT = os.clock() + 5
+							while os.clock() < untilT and not getIslandLandingCFrame() do task.wait(0.2) end
+							root.Anchored = false
+						end
+					end
 				else
 					if State.phase ~= "Fishing" then
 						setStatus("Status: Island Spawned - Teleporting")
