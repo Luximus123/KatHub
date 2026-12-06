@@ -372,7 +372,8 @@ local ISLAND_GONE_GRACE        = 0.75  -- SeaBossIsland missing this long = desp
 local RETRIGGER_COOLDOWN       = 90
 local DAGON_GONE_GRACE         = 1.5   -- boss panel must be gone this long before "Dagon left"
 local REASSERT_INTERVAL        = 2     -- re-check the Auto buttons' On/Off text this often
-local FISH_DURING_DAGON        = false
+local FISH_DURING_DAGON        = true
+CFG.FISH_WHILE_WAITING        = true
 local GUI_RESCAN_INTERVAL      = 1     -- seconds between PlayerGui searches when something isn't on screen
 local ZONE_RESCAN_INTERVAL     = 3
 local ISLAND_PROBE_INTERVAL    = 5
@@ -401,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.26 (island teleport tab)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.27 (fish nonstop)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6092,7 +6093,7 @@ local function leaveIsland(reason: string)
 		or (getRoot() and (getRoot() :: BasePart).Position)
 	State.phase = "Returning"
 	setAutoFight(false)
-	setAutoFish(false)
+	setAutoFish(CFG.FISH_WHILE_WAITING)
 	State.awaitCompassReset = true
 	State.leftIslandAt = os.clock()
 	State.islandMissingSince = nil
@@ -6251,7 +6252,7 @@ local function masterLoop()
 						setStatus("Status: Compass up - locating " .. ISLAND_PART_NAME .. "...")
 					end
 					State.phase = "Locating"
-					setAutoFish(false)
+					setAutoFish(CFG.FISH_WHILE_WAITING)
 					local pos = Builtin.remoteIslandPos
 					if pos and os.clock() - (Builtin.remoteIslandPosAt or -math.huge) < 600
 						and os.clock() - (State.lastBlindHop or 0) > 6 then
@@ -6298,7 +6299,7 @@ local function masterLoop()
 				end
 				State.phase = "Waiting"
 				setAutoFight(false)
-				setAutoFish(false)
+				setAutoFish(CFG.FISH_WHILE_WAITING)
 				local humanoid = root.Parent and root.Parent:FindFirstChildOfClass("Humanoid")
 				if humanoid and humanoid.FloorMaterial ~= Enum.Material.Air and not isInWater() and not State.atSea
 					and not humanoid.SeatPart then
