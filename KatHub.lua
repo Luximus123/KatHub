@@ -298,8 +298,7 @@ CFG.BOAT_SINK_INTO_ISLAND = false             -- Boat mode: always sink the boat
 CFG.BOAT_FLOAT_AT_ISLAND  = true
 CFG.SELF_RESTART          = true
 CFG.STUCK_LOOP_SECONDS    = 60
-CFG.STUCK_AWAY_SECONDS    = 0                 -- ...island is up but you've been away from it this long
-CFG.RESTART_EVERY_MINUTES = 0
+CFG.STUCK_LOBBY_SECONDS   = 60
 CFG.WEBHOOK_MAX_CARDS     = 40
 CFG.WATER_LEVEL           = 6
 CFG.BOAT_SEAT_ABOVE_SAND  = 1.5
@@ -402,7 +401,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.24 (lobby return fix)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.25 (farm restart, no re-execute)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6319,29 +6318,23 @@ local function antiDrownLoop()
 	local wetSince: number? = nil
 	local lastStuckWarn = -math.huge
 	local awaySince: number? = nil
-	local startedAt = os.clock()
 	while State.alive do
-		if CFG.SELF_RESTART and State.farmEnabled and Builtin.selfRestart and not State.raidActive then
+		if CFG.SELF_RESTART and State.farmEnabled and Builtin.restartFarm and not State.raidActive then
 			local frozen = os.clock() - (State.masterTickAt or os.clock())
 			if frozen > CFG.STUCK_LOOP_SECONDS then
-				Builtin.selfRestart(("main loop frozen for %ds at step: %s"):format(math.floor(frozen), tostring(State.masterStep)))
+				Builtin.restartFarm(("main loop frozen for %ds at %s"):format(math.floor(frozen), tostring(State.masterStep)))
 			end
 			local root = getRoot()
-			local landing = getIslandLandingCFrame()
-			local islandUp = landing ~= nil and State.islandUp and not State.awaitCompassReset
-			local far = root and landing and (root.Position - landing.Position).Magnitude > 250
-			if CFG.STUCK_AWAY_SECONDS > 0 and islandUp and far and State.phase ~= "Sailing" and State.phase ~= "Returning" then
+			local lobby = LOBBY_CFRAME or State.lobbySpawn
+			local inLobby = root and lobby and (root.Position - lobby.Position).Magnitude < 150
+			if inLobby and State.islandUp then
 				awaySince = awaySince or os.clock()
-				if os.clock() - (awaySince :: number) > CFG.STUCK_AWAY_SECONDS then
-					Builtin.selfRestart(("island is up but you've been away from it for %ds (phase %s)")
-						:format(math.floor(os.clock() - (awaySince :: number)), tostring(State.phase)))
+				if os.clock() - (awaySince :: number) > CFG.STUCK_LOBBY_SECONDS then
+					awaySince = nil
+					Builtin.restartFarm(("island is up but you've been in the lobby for %ds"):format(CFG.STUCK_LOBBY_SECONDS))
 				end
 			else
 				awaySince = nil
-			end
-			if CFG.RESTART_EVERY_MINUTES > 0 and os.clock() - startedAt > CFG.RESTART_EVERY_MINUTES * 60
-				and State.phase ~= "Fighting" and not isDagonSpawned() then
-				Builtin.selfRestart(("scheduled restart after %d minutes"):format(CFG.RESTART_EVERY_MINUTES))
 			end
 		end
 		if State.farmEnabled and os.clock() - (State.masterTickAt or os.clock()) > 15
@@ -6385,8 +6378,9 @@ local function antiDrownLoop()
 		task.wait(0.3)
 	end
 end
+local loopThreads: { [string]: any } = {}
 local function supervise(name: string, fn: () -> ())
-	task.spawn(function()
+	local function runner()
 		while State.alive do
 			local ok, err = xpcall(fn, function(e)
 				return tostring(e) .. "\n" .. debug.traceback()
@@ -6395,7 +6389,27 @@ local function supervise(name: string, fn: () -> ())
 			warn(("[DagonHub] %s crashed - restarting: %s"):format(name, ok and "returned" or tostring(err)))
 			task.wait(1)
 		end
-	end)
+	end
+	loopThreads[name] = { thread = task.spawn(runner), runner = runner }
+end
+Builtin.restartFarm = function(reason: string)
+	local entry = loopThreads["Master loop"]
+	if not entry or not State.alive then return end
+	warn("[DagonHub] FARM RESTART (no re-execute): " .. reason)
+	pcall(task.cancel, entry.thread)
+	local root = getRoot()
+	if root then root.Anchored = false end
+	State.phase = "Waiting"
+	State.wasOnIsland = false
+	State.lastLanding = nil
+	State.awaitCompassReset = false
+	State.dagonFinishedAt = nil
+	State.bestRodChecked = false
+	State.masterStep = "restarted"
+	State.masterTickAt = os.clock()
+	setAutoFight(false, true)
+	setStatus("Status: Farm restarted - " .. reason)
+	entry.thread = task.spawn(entry.runner)
 end
 supervise("Master loop", masterLoop)
 supervise("Fast attack loop", fastAttackLoop)
