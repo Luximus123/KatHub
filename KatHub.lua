@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.39.1 (riddle scan)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.40 (new raid flow)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -2442,8 +2442,105 @@ function learnRaidSpots(force: boolean)
 	State.raidActive = false
 	setStatus(("Raid spots saved: %d"):format(State.raidSpotsCount))
 end
+local RAID_NPC_BY_ID: { [string]: string } = { soul_king = "Yhwach", destroyer_cat = "Beerus", chopstick_saint = "Reid" }
+local raidProgressLast: any = nil
+do
+	local rem = ReplicatedStorage:FindFirstChild("Remotes")
+	local prog = rem and rem:FindFirstChild("RaidProgress")
+	if prog and prog:IsA("RemoteEvent") then
+		track(prog.OnClientEvent:Connect(function(data)
+			if type(data) == "table" then raidProgressLast = data end
+		end))
+	end
+end
+local function readyRaidIds(): { string }
+	local ids = {}
+	local status = ReplicatedStorage:FindFirstChild("RaidStatus")
+	if status then
+		for k, v in status:GetAttributes() do
+			local id = string.match(k, "^Ready_(.+)$")
+			if id and v == true then table.insert(ids, id) end
+		end
+	end
+	table.sort(ids)
+	return ids
+end
+local function raidNpcFor(id: string): Model?
+	local npcs = workspace:FindFirstChild("NPCs")
+	if not npcs then return nil end
+	local named = RAID_NPC_BY_ID[id] and npcs:FindFirstChild(RAID_NPC_BY_ID[id])
+	if named and named:IsA("Model") then return named end
+	local key = normalize(id)
+	for _, m in npcs:GetChildren() do
+		if m:IsA("Model") then
+			if string.find(normalize(m.Name), key, 1, true) then return m end
+			for _, v in m:GetAttributes() do
+				if type(v) == "string" and string.find(normalize(v), key, 1, true) then return m end
+			end
+		end
+	end
+	return nil
+end
+Builtin.runRaidsNew = function(forced: boolean?): boolean
+	local rem = ReplicatedStorage:FindFirstChild("Remotes")
+	local toWorld = rem and rem:FindFirstChild("TeleportToWorld")
+	local start = rem and rem:FindFirstChild("StartRaidBattle")
+	if not (toWorld and start) then return false end
+	local ids = readyRaidIds()
+	if #ids == 0 then
+		for id in RAID_NPC_BY_ID do table.insert(ids, id) end
+	end
+	State.raidActive = true
+	State.raidStop = false
+	setAutoFish(false, true)
+	setAutoFight(false, true)
+	local env = getfenv() :: any
+	for _, id in ids do
+		if State.raidStop or not State.alive then break end
+		State.raidCurrent = id
+		local npc = raidNpcFor(id)
+		if not npc then
+			raidLog("Going to the raid world")
+			pcall(function() toWorld:FireServer("RaidWorld") end)
+			local t = os.clock() + 12
+			repeat task.wait(0.5) npc = raidNpcFor(id) until npc or os.clock() > t
+		end
+		if not npc then
+			raidLog("Raid boss for " .. id .. " not found - skipping")
+			continue
+		end
+		local bossPart = bossRoot(npc)
+		local root = getRoot()
+		if bossPart and root then
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.CFrame = CFrame.lookAt((bossPart.CFrame * CFrame.new(0, 0, -6)).Position, bossPart.Position)
+			task.wait(0.4)
+		end
+		local prompt = npc:FindFirstChildWhichIsA("ProximityPrompt", true)
+		if prompt and type(env.fireproximityprompt) == "function" then pcall(env.fireproximityprompt, prompt) end
+		task.wait(0.8)
+		raidLog(("Fighting %s (%s)"):format(npc.Name, id))
+		setStatus("Status: Raid - fighting " .. npc.Name)
+		raidProgressLast = nil
+		local deadline = os.clock() + 300
+		while not State.raidStop and State.alive and os.clock() < deadline do
+			pcall(function() start:FireServer(id) end)
+			task.wait(2.5)
+			local p = raidProgressLast
+			if p and p.raidId == id and (p.completed == true or p.isOpen == false) then
+				raidLog(("%s done (%s)"):format(id, tostring(p.difficulty)))
+				break
+			end
+		end
+	end
+	State.raidCurrent = nil
+	State.raidActive = false
+	if Builtin.goToLobby and not State.raidStop then pcall(Builtin.goToLobby) end
+	return true
+end
 function runRaids(forced: boolean)
 	if State.raidActive then return end
+	if Builtin.runRaidsNew and Builtin.runRaidsNew(forced) then return end
 	State.raidActive = true
 	State.raidStop = false
 	setAutoFish(false, true)
