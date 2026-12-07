@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.52.1 (fast attack lag fix)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.52.2 (no secret NPC alerts)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5396,20 +5396,9 @@ Builtin.buildTeleportTab = function()
 			task.wait(0.5)
 			if m.Parent and isSecretNpc(m) and m.Name ~= "SecretSeerNPC" then
 				local p = pickupPos(m)
-				print(("[DagonHub] SECRET NPC APPEARED: %s @ %s"):format(m.Name,
-					p and ("%d, %d, %d"):format(math.floor(p.X), math.floor(p.Y), math.floor(p.Z)) or "?"))
-				setStatus("Secret NPC appeared: " .. m.Name .. " - TP tab")
+				local _ = p
 				lastPickup = m
-				if Builtin.webhookSend then
-					Builtin.webhookSend({ title = "Secret NPC appeared: " .. m.Name, color = 0xE67E22,
-						description = p and ("At %d, %d, %d"):format(math.floor(p.X), math.floor(p.Y), math.floor(p.Z)) or nil })
-				end
 				if autoGrab then task.spawn(grab, m) end
-			end
-		end))
-		track(npcFolder.ChildRemoved:Connect(function(m)
-			if isSecretNpc(m) and m.Name ~= "SecretSeerNPC" then
-				print("[DagonHub] Secret NPC left: " .. m.Name)
 			end
 		end))
 	end
