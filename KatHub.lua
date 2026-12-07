@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.30 (new raids tab + NPC teleports)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.31 (island anchors, secret card log)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -4768,7 +4768,15 @@ Builtin.buildTeleportTab = function()
 		end
 		return nil
 	end
+	local ANCHORS = {
+		["Abandoned Island"] = "IslandWaypointAnchor",
+		["Twin Beaches"] = "IslandWaypoint_twin_beachesAnchor",
+		["Windmill Isle"] = "IslandWaypoint_windmill_isleAnchor",
+		["Sky Quarry"] = "IslandWaypoint_sky_quarryAnchor",
+	}
 	local function findIslandSpot(name: string): Vector3?
+		local anchor = ANCHORS[name] and workspace:FindFirstChild(ANCHORS[name])
+		if anchor and anchor:IsA("BasePart") then return anchor.Position end
 		local keys = KEYWORDS[name] or { normalize(name) }
 		local best: Vector3? = nil
 		local own = PlayerGui:FindFirstChild(GUI_NAME)
@@ -5216,6 +5224,18 @@ local function buildWebhook()
 	onRemote("WeatherChanged", function(id)
 		weatherId = if id == nil or id == "" then nil else tostring(id)
 	end)
+	for _, rn in { "SecretCardInfo", "SecretReveal", "SecretSeerState" } do
+		local r = remotes and remotes:FindFirstChild(rn)
+		if r and r:IsA("RemoteEvent") then
+			track(r.OnClientEvent:Connect(function(...)
+				local parts = {}
+				for i, v in { ... } do
+					parts[i] = if type(v) == "table" then Http:JSONEncode(v) else tostring(v)
+				end
+				print(("[DagonHub][Secret] %s: %s"):format(rn, string.sub(table.concat(parts, " | "), 1, 3000)))
+			end))
+		end
+	end
 	onRemote("TowerPotionDrop", function(list)
 		if type(list) ~= "table" then return end
 		for _, p in list do
