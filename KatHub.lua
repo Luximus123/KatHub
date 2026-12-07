@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.34 (Secret Angler)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.35 (secret card data scan)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5129,6 +5129,36 @@ Builtin.buildTeleportTab = function()
 				if (d:IsA("TextLabel") and string.find(string.upper(d.Text), "OTAKU"))
 					or (d:IsA("ProximityPrompt") and string.find(string.upper(d.ObjectText .. d.ActionText), "SECRET")) then
 					add("TEXT: " .. d:GetFullName())
+				end
+			end
+			add("\n-- Card data mentioning OTAKU / secret / angler / seer")
+			local Http = game:GetService("HttpService")
+			local found = 0
+			for _, m in game:GetService("ReplicatedStorage"):GetDescendants() do
+				if m:IsA("ModuleScript") and found < 40 then
+					local ok, data = pcall(require, m)
+					if ok and type(data) == "table" then
+						local function walk(t: any, path: string, depth: number)
+							if depth > 4 or found >= 40 then return end
+							for k, v in t do
+								if type(v) == "table" then
+									local okJ, json = pcall(function() return Http:JSONEncode(v) end)
+									local up = okJ and string.upper(json) or ""
+									if okJ and #json < 2500 and (string.find(up, "OTAKU") or
+										(string.find(up, "SECRET") and (string.find(up, "ANGLER") or string.find(up, "SEER")))) then
+										found += 1
+										add(("%s.%s = %s"):format(path, tostring(k), json))
+									elseif not okJ or #json >= 2500 then
+										walk(v, path .. "." .. tostring(k), depth + 1)
+									end
+								elseif type(v) == "string" and string.find(string.upper(v), "OTAKU") then
+									found += 1
+									add(("%s.%s = %q"):format(path, tostring(k), v))
+								end
+							end
+						end
+						pcall(walk, data, m:GetFullName(), 0)
+					end
 				end
 			end
 			add("\n-- Workspace children")
