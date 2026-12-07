@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.41.1 (seer state scan)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.42 (each raid in its own world)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -2487,10 +2487,24 @@ end
 local function currentRaidBoss(): Model?
 	local npcs = workspace:FindFirstChild("NPCs")
 	if not npcs then return nil end
+	local root = getRoot()
+	local best, bestD = nil, math.huge
 	for _, m in npcs:GetChildren() do
-		if m:IsA("Model") and hasRaidSign(m) then return m end
+		if m:IsA("Model") and hasRaidSign(m) then
+			local p = bossRoot(m)
+			local d = (p and root) and (p.Position - root.Position).Magnitude or 0
+			if d < bestD then best, bestD = m, d end
+		end
 	end
-	return nil
+	return best
+end
+local function raidWorldName(id: string): string
+	if id == "soul_king" then return "RaidWorld" end
+	local parts = {}
+	for w in string.gmatch(id, "[^_]+") do
+		table.insert(parts, string.upper(string.sub(w, 1, 1)) .. string.sub(w, 2))
+	end
+	return "RaidWorld_" .. table.concat(parts)
 end
 Builtin.runRaidsNew = function(forced: boolean?): boolean
 	local rem = ReplicatedStorage:FindFirstChild("Remotes")
@@ -2502,15 +2516,21 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 	setAutoFish(false, true)
 	setAutoFight(false, true)
 	local env = getfenv() :: any
-	local npc = currentRaidBoss()
-	if not npc then
-		raidLog("Going to the raid world")
-		pcall(function() toWorld:FireServer("RaidWorld") end)
-		local t = os.clock() + 15
-		repeat task.wait(0.5) npc = currentRaidBoss() until npc or os.clock() > t
-	end
-	if npc then
-		local bossPart = bossRoot(npc)
+	local ids = readyRaidIds()
+	if #ids == 0 then ids = { "soul_king" } end
+	for _, wantId in ids do
+		if State.raidStop or not State.alive then break end
+		raidLog(("Raid %s: going to %s"):format(wantId, raidWorldName(wantId)))
+		pcall(function() toWorld:FireServer(raidWorldName(wantId)) end)
+		task.wait(3)
+		local npc: Model? = nil
+		local t = os.clock() + 12
+		repeat npc = currentRaidBoss() if not npc then task.wait(0.5) end until npc or os.clock() > t
+		if not npc then
+			raidLog("No raid boss found for " .. wantId .. " - skipping")
+			continue
+		end
+		local bossPart = bossRoot(npc :: Model)
 		local root = getRoot()
 		if bossPart and root then
 			root.AssemblyLinearVelocity = Vector3.zero
@@ -2518,40 +2538,23 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 			task.wait(0.5)
 		end
 		lastRaidDialog = nil
-		local prompt = npc:FindFirstChildWhichIsA("ProximityPrompt", true)
+		local prompt = (npc :: Model):FindFirstChildWhichIsA("ProximityPrompt", true)
 		if prompt and type(env.fireproximityprompt) == "function" then pcall(env.fireproximityprompt, prompt) end
 		task.wait(1)
-		local id = lastRaidDialog and string.match(lastRaidDialog, "^raid_(.+)_npc$")
-		if not id then
-			for rid, name in RAID_NPC_BY_ID do
-				if name == npc.Name then id = rid end
+		local id = (lastRaidDialog and string.match(lastRaidDialog, "^raid_(.+)_npc$")) or wantId
+		raidLog(("Fighting %s (raid %s)"):format((npc :: Model).Name, id))
+		setStatus("Status: Raid - fighting " .. (npc :: Model).Name)
+		raidProgressLast = nil
+		local deadline = os.clock() + 300
+		while not State.raidStop and State.alive and os.clock() < deadline and (npc :: Model).Parent do
+			pcall(function() start:FireServer(id) end)
+			task.wait(2.5)
+			local p = raidProgressLast
+			if p and (p.completedRaidId == id or (p.raidId == id and (p.completed == true or p.isOpen == false))) then
+				raidLog(("%s done (%s)"):format(id, tostring(p.difficulty)))
+				break
 			end
 		end
-		if not id then
-			for _, rid in readyRaidIds() do
-				if string.find(normalize(npc.Name), normalize(rid), 1, true) or string.find(normalize(rid), normalize(npc.Name), 1, true) then id = rid end
-			end
-		end
-		if id then
-			RAID_NPC_BY_ID[id] = npc.Name
-			raidLog(("Fighting %s (raid %s)"):format(npc.Name, id))
-			setStatus("Status: Raid - fighting " .. npc.Name)
-			raidProgressLast = nil
-			local deadline = os.clock() + 300
-			while not State.raidStop and State.alive and os.clock() < deadline and npc.Parent do
-				pcall(function() start:FireServer(id) end)
-				task.wait(2.5)
-				local p = raidProgressLast
-				if p and p.raidId == id and (p.completed == true or p.isOpen == false) then
-					raidLog(("%s done (%s)"):format(id, tostring(p.difficulty)))
-					break
-				end
-			end
-		else
-			raidLog("Talked to " .. npc.Name .. " but couldn't tell which raid it is - tell me its name")
-		end
-	else
-		raidLog("No raid boss found in the raid world")
 	end
 	State.raidCurrent = nil
 	State.raidActive = false
