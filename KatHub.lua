@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.31 (island anchors, secret card log)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.32 (obtainables scan)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -4985,6 +4985,49 @@ Builtin.buildTeleportTab = function()
 			for _, d in PlayerGui:GetDescendants() do
 				if d:IsA("TextLabel") and string.find(string.upper(d.Text), "ROD") then
 					add(("%s | text=%q"):format(d:GetFullName(), d.Text))
+				end
+			end
+			local function attrs(inst: Instance): string
+				local t = {}
+				for k, v in inst:GetAttributes() do table.insert(t, k .. "=" .. tostring(v)) end
+				return #t > 0 and (" {" .. table.concat(t, ", ") .. "}") or ""
+			end
+			add("\n-- Obtainable folders")
+			for _, fname in { "EvoPickupSpots", "DigChestPoints", "DigMarks", "SixEyesSpots", "LXHarvestDrops",
+				"LXHarvestNodes", "LXHarvestMining", "LXHarvestTrees", "TravelSpots", "PortalModeGates", "Effects" } do
+				local f = workspace:FindFirstChild(fname)
+				if f then
+					local kids = f:GetChildren()
+					add(("%s: %d children"):format(fname, #kids))
+					for i, c in kids do
+						if i > 60 then add("  ...") break end
+						local prompt = c:FindFirstChildWhichIsA("ProximityPrompt", true)
+						local click = c:FindFirstChildWhichIsA("ClickDetector", true)
+						add(("  %s (%s) @ %s%s%s%s"):format(c.Name, c.ClassName, pos(c), attrs(c),
+							prompt and (" | prompt: %s / %s"):format(prompt.ObjectText, prompt.ActionText) or "",
+							click and " | click" or ""))
+					end
+				end
+			end
+			add("\n-- Named like secret / otaku / card / pickup / collect / chest / reward")
+			local seen = 0
+			for i, d in game:GetDescendants() do
+				if i % 5000 == 0 then task.wait() end
+				local ok, n = pcall(function() return string.upper(d.Name) end)
+				if ok and (string.find(n, "SECRET") or string.find(n, "OTAKU") or string.find(n, "PICKUP")
+					or string.find(n, "COLLECT") or string.find(n, "CHEST") or string.find(n, "HIDDEN"))
+					and not d:IsDescendantOf(PlayerGui) then
+					seen += 1
+					if seen > 150 then break end
+					local okPos, where = pcall(pos, d)
+					add(("%s (%s) @ %s%s"):format(d:GetFullName(), d.ClassName, okPos and where or "?", attrs(d)))
+				end
+			end
+			for i, d in workspace:GetDescendants() do
+				if i % 5000 == 0 then task.wait() end
+				if (d:IsA("TextLabel") and string.find(string.upper(d.Text), "OTAKU"))
+					or (d:IsA("ProximityPrompt") and string.find(string.upper(d.ObjectText .. d.ActionText), "SECRET")) then
+					add("TEXT: " .. d:GetFullName())
 				end
 			end
 			add("\n-- Workspace children")
