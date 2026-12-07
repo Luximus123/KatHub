@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.51.1 (known raid boss spots)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.52 (sidebar UI, mine tab)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -3062,7 +3062,7 @@ task.spawn(function()
 end)
 local old = PlayerGui:FindFirstChild(GUI_NAME)
 if old then old:Destroy() end
-local WINDOW_W, WINDOW_H = 272, 384
+local WINDOW_W, WINDOW_H = 372, 420
 local HEADER_H, STATUS_H, TABS_H, HINT_H = 30, 22, 26, 22
 local Theme = {
 	Bg       = Color3.fromRGB(15, 15, 18),
@@ -3263,22 +3263,29 @@ local TABS_Y = HEADER_H + STATUS_H + 1
 local tabHolder = create("Frame", {
 	Name = "Tabs",
 	Position = UDim2.fromOffset(0, TABS_Y),
-	Size = UDim2.new(1, 0, 0, TABS_H),
-	BackgroundTransparency = 1,
+	Size = UDim2.new(0, 84, 1, -(TABS_Y + HINT_H + 1)),
+	BackgroundColor3 = Theme.Panel,
+	BorderSizePixel = 0,
 	Parent = window,
 }, {
 	create("UIListLayout", {
-		FillDirection = Enum.FillDirection.Horizontal,
+		FillDirection = Enum.FillDirection.Vertical,
 		SortOrder = Enum.SortOrder.LayoutOrder,
+		Padding = UDim.new(0, 2),
 	}),
-	create("UIPadding", { PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }),
+	create("UIPadding", { PaddingTop = UDim.new(0, 8), PaddingLeft = UDim.new(0, 6), PaddingRight = UDim.new(0, 6) }),
 }) :: Frame
-hline(TABS_Y + TABS_H)
-local PAGES_Y = TABS_Y + TABS_H + 1
+create("Frame", { -- divider between sidebar and pages
+	Position = UDim2.fromOffset(84, TABS_Y),
+	Size = UDim2.new(0, 1, 1, -(TABS_Y + HINT_H + 1)),
+	BackgroundColor3 = Theme.Line,
+	BorderSizePixel = 0,
+	Parent = window,
+})
 local pagesHolder = create("Frame", {
 	Name = "Pages",
-	Position = UDim2.fromOffset(0, PAGES_Y),
-	Size = UDim2.new(1, 0, 1, -(PAGES_Y + HINT_H + 1)),
+	Position = UDim2.fromOffset(85, TABS_Y),
+	Size = UDim2.new(1, -85, 1, -(TABS_Y + HINT_H + 1)),
 	BackgroundTransparency = 1,
 	Parent = window,
 }) :: Frame
@@ -3312,6 +3319,7 @@ local visualPage = makePage("Visual")
 local miscPage   = makePage("Misc")
 local configPage = makePage("Config")
 Builtin.teleportPage = makePage("Teleport") -- (Builtin field, not a local: buildUI is near Luau's 200-local limit)
+Builtin.minePage = makePage("Mine")
 local content: Instance = farmPage
 hline(WINDOW_H - HINT_H - 1)
 local DEFAULT_HINT = "RightShift hides the menu"
@@ -3334,7 +3342,10 @@ local function selectTab(index: number)
 	for i, tab in tabs do
 		local active = i == index
 		tab.page.Visible = active
-		tween(tab.button, 0.15, { TextColor3 = active and Theme.Text or Theme.Sub })
+		tween(tab.button, 0.15, {
+			TextColor3 = active and Theme.Text or Theme.Sub,
+			BackgroundTransparency = active and 0 or 1,
+		})
 		tween(tab.bar, 0.15, { BackgroundTransparency = active and 0 or 1 })
 	end
 end
@@ -3343,23 +3354,31 @@ local function addTab(label: string, page: ScrollingFrame)
 	local button = create("TextButton", {
 		Text = label,
 		Font = FONT,
-		TextSize = 10,
+		TextSize = 11,
 		TextColor3 = Theme.Sub,
+		TextXAlignment = Enum.TextXAlignment.Left,
 		AutoButtonColor = false,
+		BackgroundColor3 = Theme.Row,
 		BackgroundTransparency = 1,
-		Size = UDim2.new(1 / 7, 0, 1, 0),
+		Size = UDim2.new(1, 0, 0, 26),
 		LayoutOrder = index,
 		Parent = tabHolder,
-	}) :: TextButton
-	local bar = create("Frame", {
-		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.new(0.5, 0, 1, 0),
-		Size = UDim2.new(0.7, 0, 0, 2),
+	}, { corner(4), create("UIPadding", { PaddingLeft = UDim.new(0, 12) }) }) :: TextButton
+	local bar = create("Frame", { -- accent marker on the left of the active tab
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, -12, 0.5, 0),
+		Size = UDim2.new(0, 2, 0.55, 0),
 		BackgroundColor3 = Theme.Accent,
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Parent = button,
-	}) :: Frame
+	}, { create("UICorner", { CornerRadius = UDim.new(1, 0) }) }) :: Frame
+	track(button.MouseEnter:Connect(function()
+		if tabs[index] and not tabs[index].page.Visible then tween(button, 0.12, { TextColor3 = Theme.Text }) end
+	end))
+	track(button.MouseLeave:Connect(function()
+		if tabs[index] and not tabs[index].page.Visible then tween(button, 0.12, { TextColor3 = Theme.Sub }) end
+	end))
 	tabs[index] = { button = button, bar = bar, page = page }
 	track(button.MouseButton1Click:Connect(function() selectTab(index) end))
 end
@@ -3368,6 +3387,7 @@ addTab("Combat", combatPage)
 addTab("Raids", raidPage)
 addTab("Visual", visualPage)
 addTab("Misc", miscPage)
+addTab("Mine", Builtin.minePage)
 addTab("TP", Builtin.teleportPage)
 addTab("Config", configPage)
 local order = 0
@@ -3376,15 +3396,30 @@ local function nextOrder(): number
 	return order
 end
 local function sectionHeader(title: string)
+	local holder = create("Frame", {
+		Size = UDim2.new(1, 0, 0, 22),
+		BackgroundTransparency = 1,
+		LayoutOrder = nextOrder(),
+		Parent = content,
+	}) :: Frame
 	text({
 		Text = string.upper(title),
 		Font = FONT_BOLD,
 		TextSize = 9,
-		TextColor3 = Theme.Dim,
-		Size = UDim2.new(1, 0, 0, 16),
-		LayoutOrder = nextOrder(),
-		Parent = content,
-	}, { create("UIPadding", { PaddingLeft = UDim.new(0, 2), PaddingTop = UDim.new(0, 4) }) })
+		TextColor3 = Theme.Sub,
+		AutomaticSize = Enum.AutomaticSize.X,
+		Position = UDim2.fromOffset(2, 6),
+		Size = UDim2.new(0, 0, 0, 14),
+		Parent = holder,
+	})
+	create("Frame", { -- faint rule under the title
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.new(0, 2, 1, 0),
+		Size = UDim2.new(1, -4, 0, 1),
+		BackgroundColor3 = Theme.Line,
+		BorderSizePixel = 0,
+		Parent = holder,
+	})
 end
 local toggleRegistry: { [string]: { get: () -> boolean, set: (boolean) -> () } } = {}
 local toggleOrder: { string } = {}
@@ -5408,7 +5443,8 @@ Builtin.buildTeleportTab = function()
 		pcall(function()
 			if type(env2.isfile) == "function" and env2.isfile(PRIO_PATH) then CFG.RAID_PRIORITY = env2.readfile(PRIO_PATH) end
 		end)
-		sectionHeader("Raid priority")
+		content = raidPage
+		sectionHeader("Raid order")
 		local known = {}
 		local status = game:GetService("ReplicatedStorage"):FindFirstChild("RaidStatus")
 		if status then
@@ -5418,23 +5454,68 @@ Builtin.buildTeleportTab = function()
 			end
 		end
 		table.sort(known)
-		local prioRow = create("Frame", {
-			Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = Theme.Row, LayoutOrder = nextOrder(), Parent = content,
-		}, { corner(4) })
-		local prioBox = create("TextBox", {
-			Text = CFG.RAID_PRIORITY or "", PlaceholderText = "first, second, ...  e.g. guts, soul_king",
-			PlaceholderColor3 = Theme.Dim, Font = FONT, TextSize = 11, TextColor3 = Theme.Text,
-			TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
-			ClearTextOnFocus = false, BackgroundTransparency = 1,
-			Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -20, 1, 0), Parent = prioRow,
-		}) :: TextBox
-		withHint(prioBox, "Raids in order, comma separated. Raids: " .. (#known > 0 and table.concat(known, ", ") or "open a raid once to see them"))
-		track(prioBox.FocusLost:Connect(function()
-			CFG.RAID_PRIORITY = prioBox.Text
-			pcall(function() env2.writefile(PRIO_PATH, prioBox.Text) end)
-			setStatus("Raid order saved: " .. (prioBox.Text ~= "" and prioBox.Text or "default"))
-		end))
-		if #known > 0 then infoLine("Raids: " .. table.concat(known, ", ")) end
+		local order: { string } = {}
+		for w in string.gmatch(string.lower(CFG.RAID_PRIORITY or ""), "[^,]+") do
+			w = string.gsub(string.gsub(w, "^%s+", ""), "%s+$", "")
+			w = string.gsub(w, "%s+", "_") -- "soul king" -> soul_king
+			if w ~= "" and not table.find(order, w) then table.insert(order, w) end
+		end
+		for _, id in known do
+			if not table.find(order, id) then table.insert(order, id) end
+		end
+		local function pretty(id: string): string
+			local out = {}
+			for w in string.gmatch(id, "[^_]+") do table.insert(out, string.upper(string.sub(w, 1, 1)) .. string.sub(w, 2)) end
+			return table.concat(out, " ")
+		end
+		local list = create("Frame", {
+			Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundTransparency = 1, LayoutOrder = nextOrder(), Parent = content,
+		}, { create("UIListLayout", { SortOrder = Enum.SortOrder.LayoutOrder, Padding = UDim.new(0, 3) }) })
+		local function save()
+			CFG.RAID_PRIORITY = table.concat(order, ",")
+			pcall(function() env2.writefile(PRIO_PATH, CFG.RAID_PRIORITY) end)
+		end
+		local rebuild: () -> ()
+		local function arrow(parent: Instance, label: string, x: number, onClick: () -> ())
+			local b = create("TextButton", {
+				Text = label, Font = FONT_BOLD, TextSize = 10, TextColor3 = Theme.Sub,
+				AutoButtonColor = false, BackgroundColor3 = Theme.Panel,
+				AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, x, 0.5, 0), Size = UDim2.fromOffset(22, 18),
+				Parent = parent,
+			}, { corner(3) }) :: TextButton
+			hover(b, Theme.Panel, Theme.RowHover)
+			track(b.MouseButton1Click:Connect(onClick))
+		end
+		function rebuild()
+			for _, c in list:GetChildren() do
+				if c:IsA("Frame") then c:Destroy() end
+			end
+			if #order == 0 then
+				local row = create("Frame", { Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = Theme.Row, Parent = list }, { corner(4) })
+				text({ Text = "Open raids once and the list fills in", TextSize = 11, TextColor3 = Theme.Sub,
+					Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -20, 1, 0), Parent = row })
+				return
+			end
+			for i, id in order do
+				local row = create("Frame", {
+					Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = Theme.Row, LayoutOrder = i, Parent = list,
+				}, { corner(4) }) :: Frame
+				text({ Text = tostring(i), Font = FONT_MONO, TextSize = 11, TextColor3 = Theme.Accent,
+					Position = UDim2.fromOffset(10, 0), Size = UDim2.new(0, 16, 1, 0), Parent = row })
+				text({ Text = pretty(id), TextSize = 12, Position = UDim2.fromOffset(28, 0),
+					Size = UDim2.new(1, -90, 1, 0), Parent = row })
+				arrow(row, "▲", -32, function()
+					if i > 1 then order[i], order[i - 1] = order[i - 1], order[i] save() rebuild() end
+				end)
+				arrow(row, "▼", -6, function()
+					if i < #order then order[i], order[i + 1] = order[i + 1], order[i] save() rebuild() end
+				end)
+			end
+		end
+		rebuild()
+		save()
+		content = configPage
 	end
 	sectionHeader("Game update")
 	local scanRow = buttonRow()
@@ -5870,7 +5951,7 @@ Builtin.buildMining = function()
 		end
 		return lastResult[id] == "Mined"
 	end
-	content = Builtin.teleportPage
+	content = Builtin.minePage
 	sectionHeader("Auto Mine (Crystal Cavern)")
 	createToggle("Auto Mine", "Teleports to the ores you pick below and mines them (pauses while Master Farm is busy)", false, function(on)
 		autoMine = on
@@ -5897,6 +5978,9 @@ Builtin.buildMining = function()
 					end
 				end
 				setGameAutoMine(false)
+				local char = LocalPlayer.Character
+				local hum = char and char:FindFirstChildOfClass("Humanoid")
+				if hum and char and char:FindFirstChild("Pickaxe") then pcall(function() hum:UnequipTools() end) end
 				if State.alive then setStatus("Auto Mine off - " .. mined .. " mined") end
 			end)
 		end
@@ -7561,12 +7645,17 @@ local function masterLoop()
 	end
 end
 local function fastAttackLoop()
+	local function shouldPulse(): boolean
+		if not State.fastAttack or not getRoot() then return false end
+		if (State.farmEnabled or State.raidActive) then return State.phase == "Fighting" end
+		return isDagonSpawned()
+	end
 	while State.alive do
-		if (State.farmEnabled or State.raidActive) and State.fastAttack and State.phase == "Fighting" and getRoot() then
+		if shouldPulse() then
 			State.pulsing = true
 			setAutoFight(true, true)
 			task.wait(State.attackDelay)
-			if State.alive and State.fastAttack and State.phase == "Fighting" then
+			if State.alive and shouldPulse() then
 				setAutoFight(false, true)
 			end
 			task.wait(State.attackDelay)
