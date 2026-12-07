@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.39 (auto mine: game auto + best pickaxe)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.39.1 (riddle scan)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5154,6 +5154,18 @@ Builtin.buildTeleportTab = function()
 					add("TEXT: " .. d:GetFullName())
 				end
 			end
+			add("\n-- Riddle text on screen")
+			for _, d in PlayerGui:GetDescendants() do
+				if d:IsA("TextLabel") and string.find(string.upper(d.Text), "ISEKAID") then
+					add(d:GetFullName() .. " = " .. d.Text)
+					local holder = d.Parent and d.Parent.Parent
+					if holder then
+						for _, x in holder:GetDescendants() do
+							if x:IsA("TextLabel") and x.Text ~= "" then add("   near: " .. x:GetFullName() .. " = " .. x.Text) end
+						end
+					end
+				end
+			end
 			add("\n-- Card data mentioning OTAKU / secret / angler / seer")
 			local Http = game:GetService("HttpService")
 			local found = 0
@@ -5168,6 +5180,7 @@ Builtin.buildTeleportTab = function()
 									local okJ, json = pcall(function() return Http:JSONEncode(v) end)
 									local up = okJ and string.upper(json) or ""
 									if okJ and #json < 2500 and (string.find(up, "OTAKU") or string.find(up, "SC_KURAPIKA") or string.find(up, "RIDDLE")
+										or string.find(up, "ISEKAID") or string.find(up, "ENDLESS HOUSE") or string.find(up, "EXTREME CHAINS")
 										or (string.find(up, "SECRET") and (string.find(up, "ANGLER") or string.find(up, "SEER")))) then
 										found += 1
 										add(("%s.%s = %s"):format(path, tostring(k), json))
