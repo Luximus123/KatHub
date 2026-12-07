@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.46 (team per fight: Slot 2)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.47 (world boss popup closer, copy guard)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5820,6 +5820,49 @@ Builtin.buildTeams = function()
 	slotButton("raid", "Raid")
 end
 Builtin.buildTeams()
+Builtin.buildPopupCloser = function()
+	local closeIt = true
+	content = miscPage
+	createToggle("Auto close World Boss popup", "Closes the World Boss window when it pops up while Master Farm or Auto raids is on", true, function(on)
+		closeIt = on
+	end)
+	local lastClose = 0
+	task.spawn(function()
+		while State.alive do
+			task.wait(1)
+			if closeIt and (State.farmEnabled or State.raidsEnabled) and os.clock() - lastClose > 2 then
+				for _, sg in PlayerGui:GetChildren() do
+					if sg:IsA("ScreenGui") and sg.Enabled and sg.Name ~= GUI_NAME then
+						local title: GuiObject? = nil
+						for _, d in sg:GetDescendants() do
+							if d:IsA("TextLabel") and normalize(d.Text) == "WORLDBOSS" and isOnScreen(d) then title = d break end
+						end
+						if title then
+							local closer: GuiObject? = nil
+							for _, d in sg:GetDescendants() do
+								if d:IsA("GuiButton") and isOnScreen(d) then
+									local n = string.upper(d.Name)
+									local t = getText(d)
+									if string.find(n, "CLOSE") or n == "X" or (t and (t == "x" or t == "X" or t == "×")) then closer = d break end
+								end
+							end
+							if closer then
+								clickAnywhere(closer)
+							else
+								local top: Instance = title
+								while top.Parent and top.Parent ~= sg do top = top.Parent end
+								if top:IsA("GuiObject") then top.Visible = false end
+							end
+							lastClose = os.clock()
+							print("[DagonHub] Closed the World Boss popup (" .. sg.Name .. ")")
+						end
+					end
+				end
+			end
+		end
+	end)
+end
+Builtin.buildPopupCloser()
 local function buildWebhook()
 	local env = getfenv() :: any
 	local Http = game:GetService("HttpService")
@@ -7617,6 +7660,27 @@ do
 			end
 		end)
 	end
+end
+do
+	local marker = PlayerGui:FindFirstChild("KatHubInstanceToken")
+	if not marker then
+		marker = Instance.new("StringValue")
+		marker.Name = "KatHubInstanceToken"
+		marker.Parent = PlayerGui
+	end
+	local myToken = tostring(os.clock()) .. "-" .. tostring(math.random(1, 1e9))
+	marker.Value = myToken
+	task.spawn(function()
+		while State.alive do
+			task.wait(1)
+			if not marker.Parent or marker.Value ~= myToken then
+				warn("[DagonHub] Another KatHub copy is running - this one stops")
+				shutdown()
+				pcall(function() screenGui:Destroy() end)
+				break
+			end
+		end
+	end)
 end
 do
 	local env = getfenv() :: any
