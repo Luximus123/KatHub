@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.43 (raid defeated check + priority)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.43.1 (fishing freeze fix)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -2516,23 +2516,22 @@ local function readyRaidIds(): { string }
 	return ids
 end
 local lastRaidDialog: string? = nil
-do
+local listenForDialog = false
+local raidDialogHooked = false
+local function hookRaidDialog()
+	if raidDialogHooked then return end
 	local env = getfenv() :: any
 	local hookmeta, getnc = env.hookmetamethod, env.getnamecallmethod
-	if type(hookmeta) == "function" and type(getnc) == "function" then
-		local original
-		original = hookmeta(game, "__namecall", function(self, ...)
-			local ok, method = pcall(getnc)
-			if ok and method == "FireServer" then
-				local okN, name = pcall(function() return self.Name end)
-				if okN and name == "OpenNPCDialog" then
-					local arg = ...
-					if type(arg) == "string" then lastRaidDialog = arg end
-				end
-			end
-			return original(self, ...)
-		end)
-	end
+	if type(hookmeta) ~= "function" or type(getnc) ~= "function" then return end
+	raidDialogHooked = true
+	local original
+	original = hookmeta(game, "__namecall", function(self, ...)
+		if listenForDialog and getnc() == "FireServer" and typeof(self) == "Instance" and self.Name == "OpenNPCDialog" then
+			local arg = ...
+			if type(arg) == "string" then lastRaidDialog = arg end
+		end
+		return original(self, ...)
+	end)
 end
 local function currentRaidBoss(): Model?
 	local npcs = workspace:FindFirstChild("NPCs")
@@ -2593,9 +2592,12 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 			task.wait(0.5)
 		end
 		lastRaidDialog = nil
+		hookRaidDialog()
+		listenForDialog = true
 		local prompt = (npc :: Model):FindFirstChildWhichIsA("ProximityPrompt", true)
 		if prompt and type(env.fireproximityprompt) == "function" then pcall(env.fireproximityprompt, prompt) end
 		task.wait(1)
+		listenForDialog = false
 		local id = (lastRaidDialog and string.match(lastRaidDialog, "^raid_(.+)_npc$")) or wantId
 		raidLog(("Fighting %s (raid %s)"):format((npc :: Model).Name, id))
 		setStatus("Status: Raid - fighting " .. (npc :: Model).Name)
@@ -5149,7 +5151,8 @@ Builtin.buildTeleportTab = function()
 		end
 	end
 	track(workspace.DescendantAdded:Connect(function(d)
-		if d:IsA("TextLabel") or d:IsA("ProximityPrompt") or d:IsA("Model") then
+		local cls = d.ClassName
+		if cls == "TextLabel" or cls == "ProximityPrompt" then
 			local text = if d:IsA("TextLabel") then d.Text
 				elseif d:IsA("ProximityPrompt") then d.ObjectText .. " " .. d.ActionText else d.Name
 			local up = string.upper(text)
