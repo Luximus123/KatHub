@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.37.1 (riddle card data)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.38 (auto mine)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5281,6 +5281,147 @@ Builtin.buildTeleportTab = function()
 	end))
 end
 Builtin.buildTeleportTab()
+Builtin.buildMining = function()
+	local rs = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+	local action = rs and rs:FindFirstChild("MiningAction")
+	local getState = rs and rs:FindFirstChild("MiningGetState")
+	local update = rs and rs:FindFirstChild("MiningUpdate")
+	local CAVE_ARRIVAL = Vector3.new(6850, 266, -54418)
+	local ORES = {
+		{ label = "Coal", id = "ore_coal" }, { label = "Copper", id = "ore_copper" },
+		{ label = "Iron", id = "ore_iron" }, { label = "Sulphur", id = "ore_sulphur" },
+		{ label = "Titanium", id = "ore_titanium" }, { label = "Sky Crystal", id = "ore_sky_crystal" },
+	}
+	local wanted: { [string]: boolean } = {}
+	local autoMine = false
+	local mined = 0
+	local lastResult: { [number]: string } = {}
+	if update and update:IsA("RemoteEvent") then
+		track(update.OnClientEvent:Connect(function(kind, data)
+			if type(data) == "table" and data.veinId then
+				lastResult[tonumber(data.veinId) or -1] = tostring(kind)
+				if kind == "Mined" then
+					mined += 1
+					print(("[DagonHub][Mine] +%s %s (vein %s) - %d mined"):format(tostring(data.amount), tostring(data.itemId), tostring(data.veinId), mined))
+				elseif kind == "MineFail" then
+					print("[DagonHub][Mine] " .. tostring(data.message))
+				end
+			end
+		end))
+	end
+	local function nodesFolder(): Instance?
+		local maps = workspace:FindFirstChild("Maps")
+		local cave = maps and maps:FindFirstChild("CrystalCavern")
+		return cave and cave:FindFirstChild("MiningNodes")
+	end
+	local function respawning(): { [string]: number }
+		if not (getState and getState:IsA("RemoteFunction")) then return {} end
+		local ok, st = pcall(function() return getState:InvokeServer() end)
+		if ok and type(st) == "table" and type(st.respawns) == "table" then return st.respawns end
+		return {}
+	end
+	local function standSpot(vein: Model): Vector3
+		local ok, cf, size = pcall(function() return vein:GetBoundingBox() end)
+		if ok then
+			return (cf :: CFrame).Position + Vector3.new(0, (size :: Vector3).Y / 2 + 3, 0)
+		end
+		return vein:GetPivot().Position + Vector3.new(0, 4, 0)
+	end
+	local function holdPickaxe()
+		local char = LocalPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not hum or (char and char:FindFirstChild("Pickaxe")) then return end
+		local pick = LocalPlayer:FindFirstChild("Backpack") and LocalPlayer.Backpack:FindFirstChild("Pickaxe")
+		if pick then pcall(function() hum:EquipTool(pick) end) end
+	end
+	local function farmBusy(): boolean
+		if State.raidActive then return true end
+		return State.farmEnabled and (State.islandUp or State.phase ~= "Waiting")
+	end
+	local function mineOnce(): boolean
+		local root = getRoot()
+		if not root or not action then return false end
+		local folder = nodesFolder()
+		if not folder or (root.Position - CAVE_ARRIVAL).Magnitude > 1500 then
+			setStatus("Auto Mine: going to the Crystal Cavern...")
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.CFrame = CFrame.new(CAVE_ARRIVAL)
+			requestStreamAround(CAVE_ARRIVAL)
+			task.wait(2)
+			folder = nodesFolder()
+			if not folder then return false end
+		end
+		local cooldown = respawning()
+		local best: Model?, bestDist = nil, math.huge
+		for _, v in folder:GetChildren() do
+			local id = v:GetAttribute("VeinId")
+			local ore = v:GetAttribute("Ore")
+			if v:IsA("Model") and id and ore and wanted[ore] then
+				local left = tonumber(cooldown[tostring(id)]) or 0
+				if left <= 0 then
+					local d = (v:GetPivot().Position - root.Position).Magnitude
+					if d < bestDist then best, bestDist = v, d end
+				end
+			end
+		end
+		if not best then
+			setStatus("Auto Mine: all chosen ores are growing back...")
+			return false
+		end
+		local vein = best :: Model
+		local id = tonumber(vein:GetAttribute("VeinId")) :: number
+		holdPickaxe()
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.CFrame = CFrame.new(standSpot(vein))
+		task.wait(0.25)
+		setStatus(("Auto Mine: %s (vein %d) - %d mined"):format(vein.Name, id, mined))
+		lastResult[id] = nil
+		pcall(function() action:FireServer("Start", id) end)
+		local deadline = os.clock() + 8
+		while autoMine and os.clock() < deadline do
+			local r = lastResult[id]
+			if r == "Mined" or r == "MineStop" or r == "MineFail" then break end
+			task.wait(0.1)
+		end
+		if lastResult[id] == "MineFail" then
+			root.CFrame = CFrame.new(vein:GetPivot().Position + Vector3.new(0, 3, 0))
+			lastResult[id] = nil
+			pcall(function() action:FireServer("Start", id) end)
+			local d2 = os.clock() + 8
+			while autoMine and os.clock() < d2 and lastResult[id] ~= "Mined" and lastResult[id] ~= "MineStop" do task.wait(0.1) end
+		end
+		return lastResult[id] == "Mined"
+	end
+	content = Builtin.teleportPage
+	sectionHeader("Auto Mine (Crystal Cavern)")
+	createToggle("Auto Mine", "Teleports to the ores you pick below and mines them (pauses while Master Farm is busy)", false, function(on)
+		autoMine = on
+		if on and not action then
+			warn("[DagonHub] Auto Mine: MiningAction not found - game changed?")
+		end
+		if on then
+			task.spawn(function()
+				while autoMine and State.alive do
+					if farmBusy() then
+						task.wait(2)
+					else
+						local ok, got = pcall(mineOnce)
+						if not ok then warn("[DagonHub] Auto Mine error: " .. tostring(got)) end
+						task.wait(if ok and got then 0.2 else 2)
+					end
+				end
+				if State.alive then setStatus("Auto Mine off - " .. mined .. " mined") end
+			end)
+		end
+	end)
+	for _, ore in ORES do
+		wanted[ore.id] = true
+		createToggle("Mine " .. ore.label, "Include " .. ore.label .. " in Auto Mine", true, function(on)
+			wanted[ore.id] = on
+		end)
+	end
+end
+Builtin.buildMining()
 local function buildWebhook()
 	local env = getfenv() :: any
 	local Http = game:GetService("HttpService")
