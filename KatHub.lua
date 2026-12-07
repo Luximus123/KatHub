@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.32 (obtainables scan)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.33 (pickup watcher)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -4896,6 +4896,76 @@ Builtin.buildTeleportTab = function()
 		print(("[DagonHub] NPC teleport: %s (%s)"):format(npc.label, model and model:GetFullName() or "not loaded - used saved spot"))
 		setStatus("Teleported to " .. npc.label)
 	end
+	local PICKUP_FOLDERS = { "EvoPickupSpots", "DigChestPoints", "SixEyesSpots", "LXHarvestDrops" }
+	local autoGrab = false
+	local lastPickup: Instance? = nil
+	local function pickupPos(obj: Instance): Vector3?
+		local ok, p = pcall(function()
+			if obj:IsA("BasePart") then return obj.Position end
+			if obj:IsA("Model") then return (obj :: Model):GetPivot().Position end
+			local part = obj:FindFirstChildWhichIsA("BasePart", true)
+			return part and part.Position
+		end)
+		return ok and p or nil
+	end
+	local function grab(obj: Instance)
+		local root = getRoot()
+		local p = obj.Parent and pickupPos(obj)
+		if not root or not p then return end
+		if State.raidActive or State.phase == "Fighting" then return end
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.CFrame = CFrame.new(p + Vector3.new(0, 3, 0))
+		task.wait(0.3)
+		local prompt = obj:FindFirstChildWhichIsA("ProximityPrompt", true)
+		local env = getfenv() :: any
+		if prompt and type(env.fireproximityprompt) == "function" then
+			pcall(env.fireproximityprompt, prompt)
+		end
+		print("[DagonHub] Pickup: went to " .. obj:GetFullName())
+	end
+	local function onNewPickup(obj: Instance, folderName: string)
+		task.wait(0.2)
+		lastPickup = obj
+		local p = pickupPos(obj)
+		print(("[DagonHub] NEW PICKUP in %s: %s @ %s"):format(folderName, obj.Name,
+			p and ("%d, %d, %d"):format(math.floor(p.X), math.floor(p.Y), math.floor(p.Z)) or "?"))
+		setStatus("New pickup: " .. obj.Name .. " (" .. folderName .. ")")
+		if autoGrab then grab(obj) end
+	end
+	for _, fname in PICKUP_FOLDERS do
+		local f = workspace:FindFirstChild(fname)
+		if f then
+			track(f.ChildAdded:Connect(function(obj) onNewPickup(obj, fname) end))
+		end
+	end
+	track(workspace.DescendantAdded:Connect(function(d)
+		if d:IsA("TextLabel") or d:IsA("ProximityPrompt") or d:IsA("Model") then
+			local text = if d:IsA("TextLabel") then d.Text
+				elseif d:IsA("ProximityPrompt") then d.ObjectText .. " " .. d.ActionText else d.Name
+			local up = string.upper(text)
+			if string.find(up, "OTAKU") or string.find(up, "SECRET CARD") then
+				local model = d:FindFirstAncestorOfClass("Model") or d
+				print("[DagonHub] SECRET SPOTTED: " .. d:GetFullName() .. " - " .. text)
+				setStatus("Secret spotted: " .. text)
+				lastPickup = model
+				if autoGrab then task.spawn(grab, model) end
+			end
+		end
+	end))
+	sectionHeader("Pickups")
+	createToggle("Auto grab pickups", "Teleport to new pickups / secret spawns the moment they appear (not during Dagon or raids)", false, function(on)
+		autoGrab = on
+	end)
+	local lastRow = buttonRow()
+	local lastButton = createButton(lastRow, "Go to latest pickup", false, UDim2.fromScale(1, 0))
+	withHint(lastButton, "Teleport to the newest pickup / secret spawn seen")
+	track(lastButton.MouseButton1Click:Connect(function()
+		if lastPickup and lastPickup.Parent then
+			task.spawn(grab, lastPickup)
+		else
+			setStatus("No pickup seen yet - leave the script running")
+		end
+	end))
 	sectionHeader("NPCs")
 	for _, npc in NPCS do
 		local row = buttonRow()
