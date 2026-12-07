@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.29 (game scan)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.30 (new raids tab + NPC teleports)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -1492,6 +1492,17 @@ local function findWorldsOpenButton(): GuiObject?
 	end
 	return current and current:IsA("GuiObject") and current :: GuiObject or nil
 end
+Builtin.worldsTab = function(name: string): boolean
+	local wg = PlayerGui:FindFirstChild(WORLDS_GUI_NAME)
+	local frame = wg and wg:FindFirstChild("WorldsFrame")
+	local tab = frame and frame:FindFirstChild(name .. "Tab")
+	if tab and tab:IsA("GuiObject") then
+		clickAnywhere(tab)
+		task.wait(0.6)
+		return true
+	end
+	return false
+end
 local function findLobbyTeleportButton(): GuiObject?
 	local worldsGui = PlayerGui:FindFirstChild(WORLDS_GUI_NAME)
 	return worldsGui and findButtonNear(worldsGui, LOBBY_WORLD_NAME, WORLD_TELEPORT_BUTTON) or nil
@@ -1514,6 +1525,9 @@ Builtin.worldTeleportToLobby = function()
 			warn("[DagonHub] World Teleport: Worlds button not found at PlayerGui."
 				.. table.concat(WORLDS_OPEN_BUTTON_PATH, "."))
 		end
+	end
+	if not button and Builtin.worldsTab("Worlds") then
+		button = findLobbyTeleportButton()
 	end
 	if not button then
 		warn(("[DagonHub] World Teleport: couldn't find %s > %q > %q. Press Scan Now."):format(
@@ -1636,7 +1650,8 @@ local function cardTitle(card: Instance, teleportLabel: GuiObject): string
 	end
 	return best or card.Name
 end
-local function findRaidWorlds(): { RaidWorld }
+local lastRaidsTabClick = -math.huge
+local function findRaidWorlds(retried: boolean?): { RaidWorld }
 	local worldsGui = PlayerGui:FindFirstChild(WORLDS_GUI_NAME)
 	if not worldsGui then return {} end
 	local raids: { RaidWorld } = {}
@@ -1655,6 +1670,14 @@ local function findRaidWorlds(): { RaidWorld }
 			if string.find(normalize(all), RAID_KEY, 1, true) then
 				table.insert(raids, { name = cardTitle(card, d), button = d, card = card, cardText = all })
 			end
+		end
+	end
+	local menu = worldsGui:FindFirstChild("WorldsFrame")
+	local menuOpen = menu and menu:IsA("GuiObject") and menu.Visible
+	if #raids == 0 and not retried and menuOpen and os.clock() - lastRaidsTabClick > 5 then
+		lastRaidsTabClick = os.clock()
+		if Builtin.worldsTab("Raids") then
+			return findRaidWorlds(true)
 		end
 	end
 	return raids
@@ -4822,6 +4845,58 @@ Builtin.buildTeleportTab = function()
 		end))
 	end
 	Builtin.goToIsland = goToIsland
+	local NPCS = {
+		{ label = "Secret Seer", model = "SecretSeerNPC", at = Vector3.new(-125, 97, -40524) },
+		{ label = "Hakari (Spin)", model = "HakariNPC", at = Vector3.new(6836, 267, -54381) },
+		{ label = "Echidna", model = "Echidna NPC", at = Vector3.new(8993, 304, -60500) },
+	}
+	local function findNpc(modelName: string): Instance?
+		local npcs = workspace:FindFirstChild("NPCs")
+		return (npcs and npcs:FindFirstChild(modelName)) or workspace:FindFirstChild(modelName, true)
+	end
+	local function goToNpc(npc: any)
+		if State.raidActive then setStatus("Can't teleport during a raid") return end
+		local root = getRoot()
+		if not root then return end
+		setStatus("Teleporting to " .. npc.label .. "...")
+		local model = findNpc(npc.model)
+		if not model then
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.Anchored = true
+			root.CFrame = CFrame.new(npc.at + Vector3.new(0, 5, 0))
+			requestStreamAround(npc.at)
+			local deadline = os.clock() + 6
+			repeat task.wait(0.25) model = findNpc(npc.model) until model or os.clock() > deadline
+			root.Anchored = false
+		end
+		local target = npc.at
+		if model then
+			local ok, p = pcall(function()
+				if model:IsA("Model") then return (model :: Model):GetPivot() end
+				return (model :: any).CFrame
+			end)
+			if ok and p then
+				local cf = p :: CFrame
+				target = (cf * CFrame.new(0, 0, -6)).Position
+				root.CFrame = CFrame.lookAt(target, Vector3.new(cf.Position.X, target.Y, cf.Position.Z))
+			else
+				root.CFrame = CFrame.new(target + Vector3.new(0, 4, 0))
+			end
+		else
+			root.CFrame = CFrame.new(target + Vector3.new(0, 4, 0))
+		end
+		print(("[DagonHub] NPC teleport: %s (%s)"):format(npc.label, model and model:GetFullName() or "not loaded - used saved spot"))
+		setStatus("Teleported to " .. npc.label)
+	end
+	sectionHeader("NPCs")
+	for _, npc in NPCS do
+		local row = buttonRow()
+		local b = createButton(row, npc.label, false, UDim2.fromScale(1, 0))
+		withHint(b, "Teleport in front of " .. npc.label)
+		track(b.MouseButton1Click:Connect(function()
+			task.spawn(goToNpc, npc)
+		end))
+	end
 	content = configPage
 	sectionHeader("Game update")
 	local scanRow = buttonRow()
@@ -4845,12 +4920,8 @@ Builtin.buildTeleportTab = function()
 			if wg then
 				local open = findWorldsOpenButton()
 				if open then clickAnywhere(open) task.wait(1) end
-				for _, d in wg:GetDescendants() do
-					if d:IsA("GuiButton") then
-						local t = getText(d)
-						if t and normalize(t) == "RAIDS" then clickAnywhere(d) task.wait(1) break end
-					end
-				end
+				Builtin.worldsTab("Raids")
+				task.wait(0.5)
 				add("\n-- WorldsGui cards / buttons")
 				for _, d in wg:GetDescendants() do
 					if d:IsA("GuiObject") then
