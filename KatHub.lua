@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.52 (sidebar UI, mine tab)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.52.1 (fast attack lag fix)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -628,7 +628,7 @@ local function makeAutoFinder(kind: string)
 			return cached
 		end
 		cached = nil
-		if not force and os.clock() - lastScan < GUI_RESCAN_INTERVAL then
+		if os.clock() - lastScan < (if force then 0.35 else GUI_RESCAN_INTERVAL) then
 			return nil
 		end
 		lastScan = os.clock()
@@ -7648,7 +7648,7 @@ local function fastAttackLoop()
 	local function shouldPulse(): boolean
 		if not State.fastAttack or not getRoot() then return false end
 		if (State.farmEnabled or State.raidActive) then return State.phase == "Fighting" end
-		return isDagonSpawned()
+		return isDagonSpawned() and findBossAuto() ~= nil
 	end
 	while State.alive do
 		if shouldPulse() then
