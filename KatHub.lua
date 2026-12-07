@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.44 (Dagon / raids priority)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.45 (team per fight)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -2565,6 +2565,7 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 	setAutoFish(false, true)
 	setAutoFight(false, true)
 	local env = getfenv() :: any
+	if Builtin.useTeam then Builtin.useTeam("raid") end
 	local ids = sortByPriority(readyRaidIds())
 	if #ids == 0 then ids = { "soul_king" } end
 	raidLog("Raid order: " .. table.concat(ids, ", "))
@@ -2633,6 +2634,7 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 		return true
 	end
 	State.raidsDoneThisWindow = not State.raidStop
+	if Builtin.useTeam then task.spawn(Builtin.useTeam, "dagon") end
 	if Builtin.goToLobby and not State.raidStop then pcall(Builtin.goToLobby) end
 	return true
 end
@@ -5773,6 +5775,61 @@ Builtin.buildMining = function()
 	end
 end
 Builtin.buildMining()
+Builtin.buildTeams = function()
+	local rs = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+	local switch = rs and rs:FindFirstChild("SwitchTeam")
+	local env = getfenv() :: any
+	local PATH = "DagonHub/teams.json"
+	local Http = game:GetService("HttpService")
+	local teams = { dagon = 0, raid = 0 } -- 0 = don't change
+	pcall(function()
+		if type(env.isfile) == "function" and env.isfile(PATH) then
+			local t = Http:JSONDecode(env.readfile(PATH))
+			teams.dagon = tonumber(t.dagon) or 0
+			teams.raid = tonumber(t.raid) or 0
+		end
+	end)
+	local function save() pcall(function() env.writefile(PATH, Http:JSONEncode(teams)) end) end
+	local current: number? = nil
+	for _, rn in { "BattleUpdate", "RaidBattleStarted" } do
+		local r = rs and rs:FindFirstChild(rn)
+		if r and r:IsA("RemoteEvent") then
+			track(r.OnClientEvent:Connect(function(data)
+				if type(data) == "table" and tonumber(data.slot) then current = tonumber(data.slot) end
+			end))
+		end
+	end
+	Builtin.useTeam = function(kind: string)
+		local slot = teams[kind]
+		if not slot or slot <= 0 or not switch then return end
+		if current == slot then return end
+		local ok, err = pcall(function()
+			if switch:IsA("RemoteFunction") then switch:InvokeServer(slot) else switch:FireServer(slot) end
+		end)
+		print(("[DagonHub] Team: switched to slot %d for %s%s"):format(slot, kind, ok and "" or (" (error " .. tostring(err) .. ")")))
+		current = slot
+		task.wait(0.3)
+	end
+	content = combatPage
+	sectionHeader("Teams")
+	local function slotButton(kind: string, label: string)
+		local row = buttonRow()
+		local b = createButton(row, "", false, UDim2.fromScale(1, 0))
+		local function paint()
+			b.Text = ("%s team: %s"):format(label, teams[kind] > 0 and ("slot " .. teams[kind]) or "don't change")
+		end
+		withHint(b, "Click to cycle the team slot used for " .. label .. " fights (don't change, 1-6)")
+		track(b.MouseButton1Click:Connect(function()
+			teams[kind] = (teams[kind] + 1) % 7
+			save()
+			paint()
+		end))
+		paint()
+	end
+	slotButton("dagon", "Dagon")
+	slotButton("raid", "Raid")
+end
+Builtin.buildTeams()
 local function buildWebhook()
 	local env = getfenv() :: any
 	local Http = game:GetService("HttpService")
@@ -7230,6 +7287,7 @@ local function masterLoop()
 				leaveIsland(why)
 			elseif dagonUp and (State.islandUp or onIsland) then
 				if State.phase ~= "Fighting" then
+					if Builtin.useTeam then task.spawn(Builtin.useTeam, "dagon") end
 					State.phase = "Fighting"
 					if not FISH_DURING_DAGON then setAutoFish(false) end
 					setStatus("Status: Dagon Spawned - Fighting")
