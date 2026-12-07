@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.28 (one copy only, direct island tp)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.29 (game scan)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -4822,6 +4822,108 @@ Builtin.buildTeleportTab = function()
 		end))
 	end
 	Builtin.goToIsland = goToIsland
+	content = configPage
+	sectionHeader("Game update")
+	local scanRow = buttonRow()
+	local scanButton = createButton(scanRow, "Scan game (after an update)", false, UDim2.fromScale(1, 0))
+	withHint(scanButton, "Writes raids, NPCs, fishing buttons and rods to DagonHub/scan_<name>.txt")
+	track(scanButton.MouseButton1Click:Connect(function()
+		task.spawn(function()
+			setStatus("Scanning the game...")
+			local env = getfenv() :: any
+			local out = { ("=== KatHub scan %s - %s ==="):format(SCRIPT_VERSION, os.date("%Y-%m-%d %H:%M:%S")) }
+			local function add(line: string) table.insert(out, line) end
+			local function pos(inst: Instance): string
+				local p: Vector3? = nil
+				pcall(function()
+					if inst:IsA("BasePart") then p = inst.Position
+					elseif inst:IsA("Model") then p = (inst :: Model):GetPivot().Position end
+				end)
+				return p and ("%d, %d, %d"):format(math.floor(p.X), math.floor(p.Y), math.floor(p.Z)) or "?"
+			end
+			local wg = PlayerGui:FindFirstChild(WORLDS_GUI_NAME)
+			if wg then
+				local open = findWorldsOpenButton()
+				if open then clickAnywhere(open) task.wait(1) end
+				for _, d in wg:GetDescendants() do
+					if d:IsA("GuiButton") then
+						local t = getText(d)
+						if t and normalize(t) == "RAIDS" then clickAnywhere(d) task.wait(1) break end
+					end
+				end
+				add("\n-- WorldsGui cards / buttons")
+				for _, d in wg:GetDescendants() do
+					if d:IsA("GuiObject") then
+						local t = getText(d)
+						if (t and t ~= "") or d:IsA("GuiButton") or string.find(d.Name, "^World_") or string.find(d.Name, "Raid") then
+							add(("%s | %s | text=%q"):format(d:GetFullName(), d.ClassName, t or ""))
+						end
+					end
+				end
+				local frame = wg:FindFirstChild("WorldsFrame")
+				if frame and frame:IsA("GuiObject") then frame.Visible = false end
+			end
+			add("\n-- NPCs (humanoid models)")
+			for i, m in workspace:GetDescendants() do
+				if i % 5000 == 0 then task.wait() end
+				if m:IsA("Model") and m:FindFirstChildOfClass("Humanoid") and not Players:GetPlayerFromCharacter(m) then
+					local prompt = m:FindFirstChildWhichIsA("ProximityPrompt", true)
+					local labels = {}
+					for _, d in m:GetDescendants() do
+						if d:IsA("TextLabel") and d.Text ~= "" and #labels < 4 then table.insert(labels, d.Text) end
+					end
+					add(("%s @ %s%s | %s"):format(m:GetFullName(), pos(m),
+						prompt and (" | prompt: %s / %s"):format(prompt.ObjectText, prompt.ActionText) or "",
+						table.concat(labels, " / ")))
+				end
+			end
+			add("\n-- ProximityPrompts")
+			for i, p in workspace:GetDescendants() do
+				if i % 5000 == 0 then task.wait() end
+				if p:IsA("ProximityPrompt") then
+					add(("%s @ %s | %s / %s"):format(p:GetFullName(), p.Parent and pos(p.Parent) or "?", p.ObjectText, p.ActionText))
+				end
+			end
+			add("\n-- Fishing HUD")
+			for _, sg in PlayerGui:GetChildren() do
+				if string.find(string.upper(sg.Name), "FISH") then
+					for _, d in sg:GetDescendants() do
+						if d:IsA("GuiButton") or (d:IsA("TextLabel") and d.Text ~= "") then
+							add(("%s | %s | text=%q"):format(d:GetFullName(), d.ClassName, getText(d) or ""))
+						end
+					end
+				end
+			end
+			add("\n-- Rods (tools + inventory text with ROD)")
+			local char = LocalPlayer.Character
+			for _, holder in { LocalPlayer:FindFirstChild("Backpack"), char } do
+				if holder then
+					for _, t in holder:GetChildren() do
+						if t:IsA("Tool") then add("tool: " .. t:GetFullName()) end
+					end
+				end
+			end
+			for _, d in PlayerGui:GetDescendants() do
+				if d:IsA("TextLabel") and string.find(string.upper(d.Text), "ROD") then
+					add(("%s | text=%q"):format(d:GetFullName(), d.Text))
+				end
+			end
+			add("\n-- Workspace children")
+			for _, c in workspace:GetChildren() do add(("%s (%s) @ %s"):format(c.Name, c.ClassName, pos(c))) end
+			add("\n-- Remotes")
+			local rem = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+			if rem then
+				local names = {}
+				for _, r in rem:GetChildren() do table.insert(names, r.Name) end
+				table.sort(names)
+				add(table.concat(names, ", "))
+			end
+			local path = "DagonHub/scan_" .. LocalPlayer.Name .. ".txt"
+			pcall(function() env.writefile(path, table.concat(out, "\n")) end)
+			print("[DagonHub] Game scan saved: " .. path .. " (" .. #out .. " lines)")
+			setStatus("Scan saved - " .. #out .. " lines")
+		end)
+	end))
 end
 Builtin.buildTeleportTab()
 local function buildWebhook()
