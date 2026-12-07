@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.49 (re-execute replaces the old copy)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.50 (close raid window)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -2515,6 +2515,33 @@ local function raidPanelSaysDefeated(): boolean
 	end
 	return false
 end
+local function closeRaidWindow()
+	for _, sg in PlayerGui:GetChildren() do
+		if sg:IsA("ScreenGui") and sg.Enabled and sg.Name ~= GUI_NAME then
+			local enemy, leave = nil, nil
+			for _, d in sg:GetDescendants() do
+				if d:IsA("GuiObject") and d.Visible then
+					local t = getText(d)
+					if t then
+						local n = normalize(t)
+						if n == "ENEMY" then enemy = d end
+						if n == "LEAVE" then leave = d end
+					end
+				end
+			end
+			if enemy and leave and isOnScreen(leave) then
+				clickAnywhere(getClickable(leave))
+				task.wait(0.3)
+				if isOnScreen(enemy) then
+					local top: Instance = enemy
+					while top.Parent and top.Parent ~= sg do top = top.Parent end
+					if top:IsA("GuiObject") then top.Visible = false end
+				end
+				raidLog("Closed the raid window")
+			end
+		end
+	end
+end
 CFG.RAID_PRIORITY = CFG.RAID_PRIORITY or ""
 local function sortByPriority(ids: { string }): { string }
 	local rank: { [string]: number } = {}
@@ -2634,6 +2661,7 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 		if raidPanelSaysDefeated() then
 			raidLog(id .. " shows Defeated - already beaten this raid, next one")
 			raidDoneThisCycle[id] = raidCycle or true
+			closeRaidWindow()
 			continue
 		end
 		local deadline = os.clock() + 300
@@ -2652,11 +2680,14 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 			if raidAlreadyDone or raidPanelSaysDefeated() then
 				raidLog(id .. " already defeated this raid - next one")
 				raidDoneThisCycle[id] = raidCycle or true
+				closeRaidWindow()
 				break
 			end
 			local p = raidProgressLast
 			if p and (p.completedRaidId == id or (p.raidId == id and (p.completed == true or p.isOpen == false))) then
 				raidLog(("%s done (%s)"):format(id, tostring(p.difficulty)))
+				task.wait(1)
+				closeRaidWindow()
 				break
 			end
 		end
@@ -2670,6 +2701,7 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 		return true
 	end
 	State.raidsDoneThisWindow = not State.raidStop
+	pcall(closeRaidWindow)
 	if Builtin.useTeam then task.spawn(Builtin.useTeam, "dagon") end
 	if Builtin.goToLobby and not State.raidStop then pcall(Builtin.goToLobby) end
 	return true
