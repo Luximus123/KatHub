@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.52.5 (raid waits for battle screen)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.53 (raid webhook toggle)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6335,10 +6335,16 @@ local function buildWebhook()
 			end
 		end
 	end)
+	local sendRaidCards = false
+	createToggle("Webhook: Raid card rewards", "Also send the card list after each raid phase (off = no raid spam)", false, function(on)
+		sendRaidCards = on
+	end)
 	onRemote("TowerReward", function(generated, floor, cards)
+		local isRaid = type(floor) == "string" and string.find(string.upper(floor), "RAID") ~= nil
+		if isRaid and not sendRaidCards then return end
 		print(("[DagonHub][Castle] TowerReward: floor %s, %s generated, %d cards"):format(
 			tostring(floor), tostring(generated), type(cards) == "table" and #cards or 0))
-		if not sendCastle then table.clear(runPotions) return end
+		if not sendCastle and not isRaid then table.clear(runPotions) return end
 		loadCardNames()
 		local list = {}
 		if type(cards) == "table" then
@@ -6391,7 +6397,7 @@ local function buildWebhook()
 		local weather = screenWeather or (weatherId and prettyId(weatherId)) or "None"
 		print("[DagonHub][Castle] Weather at the end: " .. weather)
 		send({
-			title = "Infinite Castle finished",
+			title = if isRaid then "Raid reward" else "Infinite Castle finished",
 			description = ("Floor **%s** - %s cards generated\nWeather: **%s**%s"):format(
 				tostring(floor), tonumber(generated) and commas(tonumber(generated) :: number) or tostring(generated),
 				weather, multiplier and ("  (%s multiplier)"):format(multiplier) or ""),
