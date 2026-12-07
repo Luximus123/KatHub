@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.43.1 (fishing freeze fix)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.44 (Dagon / raids priority)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -2626,9 +2626,26 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 	end
 	State.raidCurrent = nil
 	State.raidActive = false
+	if State.raidStop and State.raidStopForDagon then
+		raidLog("Raids paused - Dagon has priority (they continue after the Dagon)")
+		State.raidStopForDagon = false
+		State.raidStop = false
+		return true
+	end
+	State.raidsDoneThisWindow = not State.raidStop
 	if Builtin.goToLobby and not State.raidStop then pcall(Builtin.goToLobby) end
 	return true
 end
+task.spawn(function()
+	while State.alive do
+		task.wait(1)
+		if State.raidActive and State.priority ~= "Raids" and State.farmEnabled and isDagonSpawned() and not State.raidStop then
+			raidLog("Dagon spawned - leaving the raid (Dagon first)")
+			State.raidStopForDagon = true
+			State.raidStop = true
+		end
+	end
+end)
 function runRaids(forced: boolean)
 	if State.raidActive then return end
 	if Builtin.runRaidsNew and Builtin.runRaidsNew(forced) then return end
@@ -2740,7 +2757,7 @@ function raidLoop()
 		end
 		if State.raidsEnabled and State.raidWindowOpen and not State.raidsDoneThisWindow
 			and not State.raidActive and raidWindowLeft() > 0
-			and (RAIDS_INTERRUPT_DAGON or State.phase ~= "Fighting") then
+			and (RAIDS_INTERRUPT_DAGON or State.priority == "Raids" or (State.phase ~= "Fighting" and not isDagonSpawned())) then
 			runRaids(false)
 		end
 		task.wait(2)
@@ -4368,6 +4385,36 @@ createToggle("Auto fight boss", "In a raid world: teleport to its boss and keep 
 		State.raidStop = true
 	end
 end)
+State.priority = State.priority or "Dagon"
+do
+	local prioRow = buttonRow()
+	local dagonB = createButton(prioRow, "Dagon first", State.priority == "Dagon", UDim2.fromScale(0.5, 0))
+	local raidB = createButton(prioRow, "Raids first", State.priority == "Raids", UDim2.fromScale(0.5, 0))
+	withHint(dagonB, "Raids wait for a Dagon fight, and a Dagon spawning stops the raid until it's dead")
+	withHint(raidB, "Raids start as soon as they open, even in the middle of a Dagon fight")
+	local function paint()
+		dagonB.BackgroundColor3 = if State.priority == "Dagon" then Theme.Accent else Theme.Row
+		raidB.BackgroundColor3 = if State.priority == "Raids" then Theme.Accent else Theme.Row
+		dagonB.TextColor3 = if State.priority == "Dagon" then Theme.Bg else Theme.Text
+		raidB.TextColor3 = if State.priority == "Raids" then Theme.Bg else Theme.Text
+	end
+	local env3 = getfenv() :: any
+	pcall(function()
+		if type(env3.isfile) == "function" and env3.isfile("DagonHub/priority.txt") then
+			local v = env3.readfile("DagonHub/priority.txt")
+			if v == "Raids" or v == "Dagon" then State.priority = v end
+		end
+	end)
+	local function choose(v: string)
+		State.priority = v
+		pcall(function() env3.writefile("DagonHub/priority.txt", v) end)
+		paint()
+		setStatus("Priority: " .. v .. " first")
+	end
+	track(dagonB.MouseButton1Click:Connect(function() choose("Dagon") end))
+	track(raidB.MouseButton1Click:Connect(function() choose("Raids") end))
+	paint()
+end
 createToggle("Auto raids", "Runs every raid each time they open", false, function(on)
 	State.raidsEnabled = on
 	if not on then State.raidStop = true end
