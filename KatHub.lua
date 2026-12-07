@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.52.4 (raid waits for battle screen)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.52.5 (raid waits for battle screen)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -2755,7 +2755,12 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 				listenForBattleEnd = true
 				local endBy = os.clock() + 240
 				local startedAt = raidBattleStartedAt
-				while os.clock() < endBy and battleViewDoneAt <= startedAt and not State.raidStop and State.alive do
+				while os.clock() < endBy and not State.raidStop and State.alive do
+					if raidDialogHooked then
+						if battleViewDoneAt > startedAt then break end
+					elseif raidProgressAt > startedAt + 0.05 and os.clock() - raidProgressAt > 3 then
+						break
+					end
 					task.wait(0.2)
 				end
 				listenForBattleEnd = false
