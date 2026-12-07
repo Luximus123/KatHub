@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.47 (world boss popup closer, copy guard)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.48 (raid waits for each phase)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -2444,6 +2444,8 @@ function learnRaidSpots(force: boolean)
 end
 local RAID_NPC_BY_ID: { [string]: string } = { soul_king = "Yhwach", destroyer_cat = "Beerus", chopstick_saint = "Reid" }
 local raidProgressLast: any = nil
+local raidBattleStartedAt = -math.huge
+local battleEndedAt = -math.huge
 local raidAlreadyDone = false -- "YOU ALREADY DEFEATED ... THIS RAID. COME BACK NEXT TIME."
 local raidDoneThisCycle: { [string]: any } = {}
 local raidCycle: any = nil
@@ -2459,6 +2461,14 @@ do
 				if done then raidDoneThisCycle[tostring(done)] = data.cycleId or true end
 			end
 		end))
+	end
+	for _, pair in { { "RaidBattleStarted", "start" }, { "BattleEnd", "end" } } do
+		local r = rem and rem:FindFirstChild(pair[1])
+		if r and r:IsA("RemoteEvent") then
+			track(r.OnClientEvent:Connect(function()
+				if pair[2] == "start" then raidBattleStartedAt = os.clock() else battleEndedAt = os.clock() end
+			end))
+		end
 	end
 	local notify = rem and rem:FindFirstChild("RaidNotify")
 	if notify and notify:IsA("RemoteEvent") then
@@ -2611,8 +2621,17 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 		end
 		local deadline = os.clock() + 300
 		while not State.raidStop and State.alive and os.clock() < deadline and (npc :: Model).Parent do
+			local askedAt = os.clock()
 			pcall(function() start:FireServer(id) end)
-			task.wait(2.5)
+			local startedBy = os.clock() + 5
+			while os.clock() < startedBy and raidBattleStartedAt < askedAt and not raidAlreadyDone do task.wait(0.1) end
+			if raidBattleStartedAt >= askedAt then
+				local endBy = os.clock() + 180
+				while os.clock() < endBy and battleEndedAt < raidBattleStartedAt and not State.raidStop and State.alive do
+					task.wait(0.2)
+				end
+				task.wait(0.8)
+			end
 			if raidAlreadyDone or raidPanelSaysDefeated() then
 				raidLog(id .. " already defeated this raid - next one")
 				raidDoneThisCycle[id] = raidCycle or true
