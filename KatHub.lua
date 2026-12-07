@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.33 (pickup watcher)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.34 (Secret Angler)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -4855,6 +4855,7 @@ Builtin.buildTeleportTab = function()
 	Builtin.goToIsland = goToIsland
 	local NPCS = {
 		{ label = "Secret Seer", model = "SecretSeerNPC", at = Vector3.new(-125, 97, -40524) },
+		{ label = "Secret Angler (when it's out)", model = "SecretAnglerNPC", at = Vector3.new(-209, 34, -40382) },
 		{ label = "Hakari (Spin)", model = "HakariNPC", at = Vector3.new(6836, 267, -54381) },
 		{ label = "Echidna", model = "Echidna NPC", at = Vector3.new(8993, 304, -60500) },
 	}
@@ -4952,6 +4953,36 @@ Builtin.buildTeleportTab = function()
 			end
 		end
 	end))
+	local npcFolder = workspace:FindFirstChild("NPCs")
+	local function isSecretNpc(m: Instance): boolean
+		if string.find(string.upper(m.Name), "SECRET") then return true end
+		for k in m:GetAttributes() do
+			if string.find(string.upper(k), "SECRET") then return true end
+		end
+		return false
+	end
+	if npcFolder then
+		track(npcFolder.ChildAdded:Connect(function(m)
+			task.wait(0.5)
+			if m.Parent and isSecretNpc(m) and m.Name ~= "SecretSeerNPC" then
+				local p = pickupPos(m)
+				print(("[DagonHub] SECRET NPC APPEARED: %s @ %s"):format(m.Name,
+					p and ("%d, %d, %d"):format(math.floor(p.X), math.floor(p.Y), math.floor(p.Z)) or "?"))
+				setStatus("Secret NPC appeared: " .. m.Name .. " - TP tab")
+				lastPickup = m
+				if Builtin.webhookSend then
+					Builtin.webhookSend({ title = "Secret NPC appeared: " .. m.Name, color = 0xE67E22,
+						description = p and ("At %d, %d, %d"):format(math.floor(p.X), math.floor(p.Y), math.floor(p.Z)) or nil })
+				end
+				if autoGrab then task.spawn(grab, m) end
+			end
+		end))
+		track(npcFolder.ChildRemoved:Connect(function(m)
+			if isSecretNpc(m) and m.Name ~= "SecretSeerNPC" then
+				print("[DagonHub] Secret NPC left: " .. m.Name)
+			end
+		end))
+	end
 	sectionHeader("Pickups")
 	createToggle("Auto grab pickups", "Teleport to new pickups / secret spawns the moment they appear (not during Dagon or raids)", false, function(on)
 		autoGrab = on
@@ -5138,6 +5169,7 @@ local function buildWebhook()
 		embed.timestamp = DateTime.now():ToIsoDate()
 		table.insert(queue, embed)
 	end
+	Builtin.webhookSend = send
 	task.spawn(function()
 		while State.alive ~= false do
 			local embed = table.remove(queue, 1)
