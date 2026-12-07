@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.41 (raid: current boss)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.41.1 (seer state scan)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5281,6 +5281,16 @@ Builtin.buildTeleportTab = function()
 							if x:IsA("TextLabel") and x.Text ~= "" then add("   near: " .. x:GetFullName() .. " = " .. x.Text) end
 						end
 					end
+				end
+			end
+			local remsS = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+			for _, rn in { "SecretSeerState", "SecretCardInfo", "SecretReveal" } do
+				local r = remsS and remsS:FindFirstChild(rn)
+				if r then add(("%s is a %s"):format(rn, r.ClassName)) end
+				if r and r:IsA("RemoteFunction") then
+					local okI, res = pcall(function() return r:InvokeServer() end)
+					local txt = okI and (if type(res) == "table" then game:GetService("HttpService"):JSONEncode(res) else tostring(res)) or ("error " .. tostring(res))
+					add(rn .. "() -> " .. string.sub(txt, 1, 6000))
 				end
 			end
 			add("\n-- Card data mentioning OTAKU / secret / angler / seer")
