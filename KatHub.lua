@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.45 (team per fight)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.46 (team per fight: Slot 2)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5791,23 +5791,13 @@ Builtin.buildTeams = function()
 	end)
 	local function save() pcall(function() env.writefile(PATH, Http:JSONEncode(teams)) end) end
 	local current: number? = nil
-	for _, rn in { "BattleUpdate", "RaidBattleStarted" } do
-		local r = rs and rs:FindFirstChild(rn)
-		if r and r:IsA("RemoteEvent") then
-			track(r.OnClientEvent:Connect(function(data)
-				if type(data) == "table" and tonumber(data.slot) then current = tonumber(data.slot) end
-			end))
-		end
-	end
 	Builtin.useTeam = function(kind: string)
-		local slot = teams[kind]
-		if not slot or slot <= 0 or not switch then return end
-		if current == slot then return end
-		local ok, err = pcall(function()
-			if switch:IsA("RemoteFunction") then switch:InvokeServer(slot) else switch:FireServer(slot) end
-		end)
-		print(("[DagonHub] Team: switched to slot %d for %s%s"):format(slot, kind, ok and "" or (" (error " .. tostring(err) .. ")")))
-		current = slot
+		local team = teams[kind]
+		if not team or team <= 0 or not switch then return end
+		if current == team then return end
+		local ok, err = pcall(function() switch:FireServer(team, false, 2) end)
+		print(("[DagonHub] Team: Slot 2 -> Team %d for %s%s"):format(team, kind, ok and "" or (" (error " .. tostring(err) .. ")")))
+		current = team
 		task.wait(0.3)
 	end
 	content = combatPage
@@ -5816,11 +5806,11 @@ Builtin.buildTeams = function()
 		local row = buttonRow()
 		local b = createButton(row, "", false, UDim2.fromScale(1, 0))
 		local function paint()
-			b.Text = ("%s team: %s"):format(label, teams[kind] > 0 and ("slot " .. teams[kind]) or "don't change")
+			b.Text = ("%s team: %s"):format(label, teams[kind] > 0 and ("Team " .. teams[kind]) or "don't change")
 		end
-		withHint(b, "Click to cycle the team slot used for " .. label .. " fights (don't change, 1-6)")
+		withHint(b, "Click to cycle which team goes in Slot 2 for " .. label .. " fights (don't change, Team 1-4)")
 		track(b.MouseButton1Click:Connect(function()
-			teams[kind] = (teams[kind] + 1) % 7
+			teams[kind] = (teams[kind] + 1) % 5
 			save()
 			paint()
 		end))
