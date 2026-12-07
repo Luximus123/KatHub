@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.35 (secret card data scan)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.36 (mining + card list scan)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5161,6 +5161,56 @@ Builtin.buildTeleportTab = function()
 					end
 				end
 			end
+			add("\n-- Mining detail")
+			for _, fname in { "LXHarvestMining", "LXHarvestNodes", "LXHarvestDrops" } do
+				local f = workspace:FindFirstChild(fname)
+				if f then
+					for i, c in f:GetChildren() do
+						if i > 3 then break end
+						add(("%s.%s (%s) @ %s%s"):format(fname, c.Name, c.ClassName, pos(c), attrs(c)))
+						for j, d in c:GetDescendants() do
+							if j > 40 then add("    ...") break end
+							add(("    %s (%s)%s%s"):format(d:GetFullName(), d.ClassName, attrs(d),
+								d:IsA("ProximityPrompt") and (" prompt: %s / %s"):format(d.ObjectText, d.ActionText) or ""))
+						end
+					end
+				end
+			end
+			for _, holder in { LocalPlayer:FindFirstChild("Backpack"), LocalPlayer.Character } do
+				local pick = holder and holder:FindFirstChild("Pickaxe")
+				if pick then
+					add(("Pickaxe tool: %s%s"):format(pick:GetFullName(), attrs(pick)))
+					for _, d in pick:GetDescendants() do add(("    %s (%s)%s"):format(d.Name, d.ClassName, attrs(d))) end
+				end
+			end
+			add("\n-- Card list")
+			local names: { [string]: string } = {}
+			for _, m in game:GetService("ReplicatedStorage"):GetDescendants() do
+				if m:IsA("ModuleScript") and string.find(string.upper(m.Name), "CARD") then
+					local ok, data = pcall(require, m)
+					if ok and type(data) == "table" then
+						local function scanT(t: any, depth: number)
+							if depth > 3 then return end
+							for k, v in t do
+								if type(v) == "table" then
+									local id = (type(k) == "string" and k) or v.cardId or v.id
+									if type(id) == "string" and type(v.name) == "string" then
+										names[id] = v.name .. (v.rarity and (" | 1 in " .. tostring(v.rarity)) or "")
+											.. (v.world and (" | " .. tostring(v.world)) or "")
+									else
+										scanT(v, depth + 1)
+									end
+								end
+							end
+						end
+						pcall(scanT, data, 0)
+					end
+				end
+			end
+			local ids = {}
+			for id in names do table.insert(ids, id) end
+			table.sort(ids)
+			for _, id in ids do add(id .. " = " .. names[id]) end
 			add("\n-- Workspace children")
 			for _, c in workspace:GetChildren() do add(("%s (%s) @ %s"):format(c.Name, c.ClassName, pos(c))) end
 			add("\n-- Remotes")
