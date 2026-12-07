@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.42 (each raid in its own world)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.43 (raid defeated check + priority)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -2444,14 +2444,64 @@ function learnRaidSpots(force: boolean)
 end
 local RAID_NPC_BY_ID: { [string]: string } = { soul_king = "Yhwach", destroyer_cat = "Beerus", chopstick_saint = "Reid" }
 local raidProgressLast: any = nil
+local raidAlreadyDone = false -- "YOU ALREADY DEFEATED ... THIS RAID. COME BACK NEXT TIME."
+local raidDoneThisCycle: { [string]: any } = {}
+local raidCycle: any = nil
 do
 	local rem = ReplicatedStorage:FindFirstChild("Remotes")
 	local prog = rem and rem:FindFirstChild("RaidProgress")
 	if prog and prog:IsA("RemoteEvent") then
 		track(prog.OnClientEvent:Connect(function(data)
-			if type(data) == "table" then raidProgressLast = data end
+			if type(data) == "table" then
+				raidProgressLast = data
+				if data.cycleId then raidCycle = data.cycleId end
+				local done = data.completedRaidId or (data.completed == true and data.raidId)
+				if done then raidDoneThisCycle[tostring(done)] = data.cycleId or true end
+			end
 		end))
 	end
+	local notify = rem and rem:FindFirstChild("RaidNotify")
+	if notify and notify:IsA("RemoteEvent") then
+		track(notify.OnClientEvent:Connect(function(msg)
+			if string.find(string.upper(tostring(msg)), "ALREADY DEFEATED", 1, true) then raidAlreadyDone = true end
+		end))
+	end
+	local gm = rem and rem:FindFirstChild("GlobalMessage")
+	if gm and gm:IsA("RemoteEvent") then
+		track(gm.OnClientEvent:Connect(function(...)
+			for _, v in { ... } do
+				if type(v) == "string" and string.find(string.upper(v), "ALREADY DEFEATED", 1, true) then raidAlreadyDone = true end
+			end
+		end))
+	end
+end
+local function raidPanelSaysDefeated(): boolean
+	for _, sg in PlayerGui:GetChildren() do
+		if sg:IsA("ScreenGui") and sg.Enabled and sg.Name ~= GUI_NAME then
+			for _, d in sg:GetDescendants() do
+				if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Visible and normalize(d.Text) == "DEFEATED" then
+					local ok, shown = pcall(isOnScreen, d)
+					if ok and shown then return true end
+				end
+			end
+		end
+	end
+	return false
+end
+CFG.RAID_PRIORITY = CFG.RAID_PRIORITY or ""
+local function sortByPriority(ids: { string }): { string }
+	local rank: { [string]: number } = {}
+	local i = 0
+	for w in string.gmatch(string.lower(CFG.RAID_PRIORITY or ""), "[^,%s]+") do
+		i += 1
+		rank[w] = rank[w] or i
+	end
+	table.sort(ids, function(a, b)
+		local ra, rb = rank[string.lower(a)] or 1000, rank[string.lower(b)] or 1000
+		if ra ~= rb then return ra < rb end
+		return a < b
+	end)
+	return ids
 end
 local function readyRaidIds(): { string }
 	local ids = {}
@@ -2516,10 +2566,15 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 	setAutoFish(false, true)
 	setAutoFight(false, true)
 	local env = getfenv() :: any
-	local ids = readyRaidIds()
+	local ids = sortByPriority(readyRaidIds())
 	if #ids == 0 then ids = { "soul_king" } end
+	raidLog("Raid order: " .. table.concat(ids, ", "))
 	for _, wantId in ids do
 		if State.raidStop or not State.alive then break end
+		if raidCycle and raidDoneThisCycle[wantId] == raidCycle then
+			raidLog(wantId .. " already defeated this raid - skipping")
+			continue
+		end
 		raidLog(("Raid %s: going to %s"):format(wantId, raidWorldName(wantId)))
 		pcall(function() toWorld:FireServer(raidWorldName(wantId)) end)
 		task.wait(3)
@@ -2545,10 +2600,21 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 		raidLog(("Fighting %s (raid %s)"):format((npc :: Model).Name, id))
 		setStatus("Status: Raid - fighting " .. (npc :: Model).Name)
 		raidProgressLast = nil
+		raidAlreadyDone = false
+		if raidPanelSaysDefeated() then
+			raidLog(id .. " shows Defeated - already beaten this raid, next one")
+			raidDoneThisCycle[id] = raidCycle or true
+			continue
+		end
 		local deadline = os.clock() + 300
 		while not State.raidStop and State.alive and os.clock() < deadline and (npc :: Model).Parent do
 			pcall(function() start:FireServer(id) end)
 			task.wait(2.5)
+			if raidAlreadyDone or raidPanelSaysDefeated() then
+				raidLog(id .. " already defeated this raid - next one")
+				raidDoneThisCycle[id] = raidCycle or true
+				break
+			end
 			local p = raidProgressLast
 			if p and (p.completedRaidId == id or (p.raidId == id and (p.completed == true or p.isOpen == false))) then
 				raidLog(("%s done (%s)"):format(id, tostring(p.difficulty)))
@@ -5150,6 +5216,40 @@ Builtin.buildTeleportTab = function()
 		end))
 	end
 	content = configPage
+	do
+		local env2 = getfenv() :: any
+		local PRIO_PATH = "DagonHub/raid_priority.txt"
+		pcall(function()
+			if type(env2.isfile) == "function" and env2.isfile(PRIO_PATH) then CFG.RAID_PRIORITY = env2.readfile(PRIO_PATH) end
+		end)
+		sectionHeader("Raid priority")
+		local known = {}
+		local status = game:GetService("ReplicatedStorage"):FindFirstChild("RaidStatus")
+		if status then
+			for k in status:GetAttributes() do
+				local id = string.match(k, "^Ready_(.+)$")
+				if id then table.insert(known, id) end
+			end
+		end
+		table.sort(known)
+		local prioRow = create("Frame", {
+			Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = Theme.Row, LayoutOrder = nextOrder(), Parent = content,
+		}, { corner(4) })
+		local prioBox = create("TextBox", {
+			Text = CFG.RAID_PRIORITY or "", PlaceholderText = "first, second, ...  e.g. guts, soul_king",
+			PlaceholderColor3 = Theme.Dim, Font = FONT, TextSize = 11, TextColor3 = Theme.Text,
+			TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd,
+			ClearTextOnFocus = false, BackgroundTransparency = 1,
+			Position = UDim2.fromOffset(10, 0), Size = UDim2.new(1, -20, 1, 0), Parent = prioRow,
+		}) :: TextBox
+		withHint(prioBox, "Raids in order, comma separated. Raids: " .. (#known > 0 and table.concat(known, ", ") or "open a raid once to see them"))
+		track(prioBox.FocusLost:Connect(function()
+			CFG.RAID_PRIORITY = prioBox.Text
+			pcall(function() env2.writefile(PRIO_PATH, prioBox.Text) end)
+			setStatus("Raid order saved: " .. (prioBox.Text ~= "" and prioBox.Text or "default"))
+		end))
+		if #known > 0 then infoLine("Raids: " .. table.concat(known, ", ")) end
+	end
 	sectionHeader("Game update")
 	local scanRow = buttonRow()
 	local scanButton = createButton(scanRow, "Scan game (after an update)", false, UDim2.fromScale(1, 0))
