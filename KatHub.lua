@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.38 (auto mine)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.39 (auto mine: game auto + best pickaxe)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5334,6 +5334,55 @@ Builtin.buildMining = function()
 		local pick = LocalPlayer:FindFirstChild("Backpack") and LocalPlayer.Backpack:FindFirstChild("Pickaxe")
 		if pick then pcall(function() hum:EquipTool(pick) end) end
 	end
+	local shop = rs and rs:FindFirstChild("MiningShop")
+	local function pickaxePower(id: string): number
+		for _, m in game:GetService("ReplicatedStorage"):GetDescendants() do
+			if m:IsA("ModuleScript") and (string.find(string.upper(m.Name), "PICKAXE") or string.find(string.upper(m.Name), "MINING")) then
+				local ok, data = pcall(require, m)
+				if ok and type(data) == "table" then
+					local function find(t: any, depth: number): number?
+						if depth > 3 then return nil end
+						for k, v in t do
+							if type(v) == "table" then
+								if k == id or v.id == id then
+									local pw = tonumber(v.minePower or v.MinePower or v.power or v.Power or v.speed or v.damage)
+									if pw then return pw end
+								end
+								local r = find(v, depth + 1)
+								if r then return r end
+							end
+						end
+						return nil
+					end
+					local okF, pw = pcall(find, data, 0)
+					if okF and pw then return pw end
+				end
+			end
+		end
+		if string.find(id, "secret") then return 1e6 end
+		return tonumber(string.match(id, "(%d+)")) or 0
+	end
+	local function equipBestPickaxe()
+		if not (getState and getState:IsA("RemoteFunction") and shop and shop:IsA("RemoteFunction")) then return end
+		local ok, st = pcall(function() return getState:InvokeServer() end)
+		if not ok or type(st) ~= "table" or type(st.pickaxes) ~= "table" then return end
+		local best, bestPower = nil, -math.huge
+		for id, owned in st.pickaxes do
+			if owned then
+				local pw = pickaxePower(tostring(id))
+				if pw > bestPower then best, bestPower = tostring(id), pw end
+			end
+		end
+		if best and best ~= st.equippedPickaxe then
+			print(("[DagonHub][Mine] Equipping best pickaxe: %s (was %s)"):format(best, tostring(st.equippedPickaxe)))
+			pcall(function() shop:InvokeServer("Equip", best) end)
+		elseif best then
+			print("[DagonHub][Mine] Best pickaxe already equipped: " .. best)
+		end
+	end
+	local function setGameAutoMine(on: boolean)
+		if action then pcall(function() action:FireServer("Auto", on) end) end
+	end
 	local function farmBusy(): boolean
 		if State.raidActive then return true end
 		return State.farmEnabled and (State.islandUp or State.phase ~= "Waiting")
@@ -5401,7 +5450,15 @@ Builtin.buildMining = function()
 		end
 		if on then
 			task.spawn(function()
+				pcall(equipBestPickaxe)
+				setGameAutoMine(true) -- the game's own Auto mining switch
+				local lastEquipCheck = os.clock()
 				while autoMine and State.alive do
+					if os.clock() - lastEquipCheck > 300 then
+						lastEquipCheck = os.clock()
+						pcall(equipBestPickaxe)
+						setGameAutoMine(true)
+					end
 					if farmBusy() then
 						task.wait(2)
 					else
@@ -5410,6 +5467,7 @@ Builtin.buildMining = function()
 						task.wait(if ok and got then 0.2 else 2)
 					end
 				end
+				setGameAutoMine(false)
 				if State.alive then setStatus("Auto Mine off - " .. mined .. " mined") end
 			end)
 		end
