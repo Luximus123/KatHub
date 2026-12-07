@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.50 (close raid window)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.51 (raids: straight to the boss)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -2609,6 +2609,21 @@ local function raidWorldName(id: string): string
 	end
 	return "RaidWorld_" .. table.concat(parts)
 end
+local bossSpots: { [string]: CFrame } = {}
+local function saveBossSpots()
+	local env = getfenv() :: any
+	local out = {}
+	for id, cf in bossSpots do out[id] = { cf:GetComponents() } end
+	pcall(function() env.writefile("DagonHub/raid_boss_spots.json", game:GetService("HttpService"):JSONEncode(out)) end)
+end
+pcall(function()
+	local env = getfenv() :: any
+	if type(env.isfile) == "function" and env.isfile("DagonHub/raid_boss_spots.json") then
+		for id, t in game:GetService("HttpService"):JSONDecode(env.readfile("DagonHub/raid_boss_spots.json")) do
+			bossSpots[id] = CFrame.new(table.unpack(t))
+		end
+	end
+end)
 Builtin.runRaidsNew = function(forced: boolean?): boolean
 	local rem = ReplicatedStorage:FindFirstChild("Remotes")
 	local toWorld = rem and rem:FindFirstChild("TeleportToWorld")
@@ -2629,12 +2644,32 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 			raidLog(wantId .. " already defeated this raid - skipping")
 			continue
 		end
-		raidLog(("Raid %s: going to %s"):format(wantId, raidWorldName(wantId)))
-		pcall(function() toWorld:FireServer(raidWorldName(wantId)) end)
-		task.wait(3)
 		local npc: Model? = nil
-		local t = os.clock() + 12
-		repeat npc = currentRaidBoss() if not npc then task.wait(0.5) end until npc or os.clock() > t
+		local saved = bossSpots[wantId]
+		if saved then
+			local root0 = getRoot()
+			if root0 then
+				raidLog(("Raid %s: straight to the boss"):format(wantId))
+				root0.AssemblyLinearVelocity = Vector3.zero
+				root0.Anchored = true
+				root0.CFrame = saved
+				requestStreamAround(saved.Position)
+				local t0 = os.clock() + 5
+				repeat npc = currentRaidBoss() if not npc then task.wait(0.25) end until npc or os.clock() > t0
+				root0.Anchored = false
+				if npc then
+					local bp = bossRoot(npc :: Model)
+					if not bp or (bp.Position - saved.Position).Magnitude > 60 then npc = nil end -- that's another raid's boss
+				end
+			end
+		end
+		if not npc then
+			raidLog(("Raid %s: going to %s"):format(wantId, raidWorldName(wantId)))
+			pcall(function() toWorld:FireServer(raidWorldName(wantId)) end)
+			task.wait(3)
+			local t = os.clock() + 12
+			repeat npc = currentRaidBoss() if not npc then task.wait(0.5) end until npc or os.clock() > t
+		end
 		if not npc then
 			raidLog("No raid boss found for " .. wantId .. " - skipping")
 			continue
@@ -2644,6 +2679,10 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 		if bossPart and root then
 			root.AssemblyLinearVelocity = Vector3.zero
 			root.CFrame = CFrame.lookAt((bossPart.CFrame * CFrame.new(0, 0, -6)).Position, bossPart.Position)
+			if not bossSpots[wantId] or (bossSpots[wantId].Position - root.Position).Magnitude > 5 then
+				bossSpots[wantId] = root.CFrame
+				saveBossSpots()
+			end
 			task.wait(0.5)
 		end
 		lastRaidDialog = nil
@@ -2670,6 +2709,23 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 			pcall(function() start:FireServer(id) end)
 			local startedBy = os.clock() + 5
 			while os.clock() < startedBy and raidBattleStartedAt < askedAt and not raidAlreadyDone do task.wait(0.1) end
+			if raidBattleStartedAt < askedAt and not raidAlreadyDone and bossSpots[wantId] then
+				raidLog(("Raid %s didn't start from the direct spot - using the world teleport"):format(id))
+				bossSpots[wantId] = nil
+				saveBossSpots()
+				pcall(function() toWorld:FireServer(raidWorldName(wantId)) end)
+				task.wait(4)
+				local again = currentRaidBoss()
+				local bp2 = again and bossRoot(again)
+				local root2 = getRoot()
+				if bp2 and root2 then
+					root2.CFrame = CFrame.lookAt((bp2.CFrame * CFrame.new(0, 0, -6)).Position, bp2.Position)
+					local pr = again:FindFirstChildWhichIsA("ProximityPrompt", true)
+					if pr and type(env.fireproximityprompt) == "function" then pcall(env.fireproximityprompt, pr) end
+					task.wait(1)
+				end
+				continue
+			end
 			if raidBattleStartedAt >= askedAt then
 				local endBy = os.clock() + 180
 				while os.clock() < endBy and battleEndedAt < raidBattleStartedAt and not State.raidStop and State.alive do
