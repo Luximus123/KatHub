@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.52.2 (no secret NPC alerts)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.52.3 (raid waits for its own phase end)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -2462,6 +2462,8 @@ end
 local RAID_NPC_BY_ID: { [string]: string } = { soul_king = "Yhwach", destroyer_cat = "Beerus", chopstick_saint = "Reid" }
 local raidProgressLast: any = nil
 local raidBattleStartedAt = -math.huge
+local raidProgressAt = -math.huge
+local raidBusyUntil = -math.huge      -- "Finish your current battle first!" -> wait before asking again
 local battleEndedAt = -math.huge
 local raidAlreadyDone = false -- "YOU ALREADY DEFEATED ... THIS RAID. COME BACK NEXT TIME."
 local raidDoneThisCycle: { [string]: any } = {}
@@ -2473,6 +2475,7 @@ do
 		track(prog.OnClientEvent:Connect(function(data)
 			if type(data) == "table" then
 				raidProgressLast = data
+				raidProgressAt = os.clock()
 				if data.cycleId then raidCycle = data.cycleId end
 				local done = data.completedRaidId or (data.completed == true and data.raidId)
 				if done then raidDoneThisCycle[tostring(done)] = data.cycleId or true end
@@ -2490,7 +2493,9 @@ do
 	local notify = rem and rem:FindFirstChild("RaidNotify")
 	if notify and notify:IsA("RemoteEvent") then
 		track(notify.OnClientEvent:Connect(function(msg)
-			if string.find(string.upper(tostring(msg)), "ALREADY DEFEATED", 1, true) then raidAlreadyDone = true end
+			local up = string.upper(tostring(msg))
+			if string.find(up, "ALREADY DEFEATED", 1, true) then raidAlreadyDone = true end
+			if string.find(up, "FINISH YOUR CURRENT BATTLE", 1, true) then raidBusyUntil = os.clock() + 6 end
 		end))
 	end
 	local gm = rem and rem:FindFirstChild("GlobalMessage")
@@ -2715,9 +2720,10 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 		end
 		local deadline = os.clock() + 300
 		while not State.raidStop and State.alive and os.clock() < deadline and (npc :: Model).Parent do
+			while os.clock() < raidBusyUntil and not State.raidStop and State.alive do task.wait(0.25) end
 			local askedAt = os.clock()
 			pcall(function() start:FireServer(id) end)
-			local startedBy = os.clock() + 5
+			local startedBy = os.clock() + 8
 			while os.clock() < startedBy and raidBattleStartedAt < askedAt and not raidAlreadyDone do task.wait(0.1) end
 			if raidBattleStartedAt < askedAt and not raidAlreadyDone and bossSpots[wantId] then
 				raidLog(("Raid %s didn't start from the direct spot - using the world teleport"):format(id))
@@ -2737,11 +2743,14 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 				continue
 			end
 			if raidBattleStartedAt >= askedAt then
-				local endBy = os.clock() + 180
-				while os.clock() < endBy and battleEndedAt < raidBattleStartedAt and not State.raidStop and State.alive do
+				local endBy = os.clock() + 240
+				local startedAt = raidBattleStartedAt
+				while os.clock() < endBy and raidProgressAt <= startedAt + 0.05 and not State.raidStop and State.alive do
 					task.wait(0.2)
 				end
-				task.wait(0.8)
+				task.wait(1)
+			elseif not raidAlreadyDone then
+				task.wait(4)
 			end
 			if raidAlreadyDone or raidPanelSaysDefeated() then
 				raidLog(id .. " already defeated this raid - next one")
