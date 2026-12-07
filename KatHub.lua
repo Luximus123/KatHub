@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.51 (raids: straight to the boss)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.51.1 (known raid boss spots)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -2624,6 +2624,16 @@ pcall(function()
 		end
 	end
 end)
+local KNOWN_BOSS_SPOTS = {
+	soul_king = CFrame.lookAt(Vector3.new(-9886, 180, 2359), Vector3.new(-9880, 180, 2359)),
+	beerus = CFrame.lookAt(Vector3.new(-9928, 403, 24996), Vector3.new(-9922, 403, 24996)),
+	reid = CFrame.lookAt(Vector3.new(-9928, 415, 33000), Vector3.new(-9922, 415, 33000)),
+	guts = CFrame.lookAt(Vector3.new(99940, 13, 5118), Vector3.new(99941, 13, 5124)),
+	meliodas = CFrame.lookAt(Vector3.new(-10036, 420, 41045), Vector3.new(-10042, 420, 41045)),
+}
+for id, cf in KNOWN_BOSS_SPOTS do
+	if not bossSpots[id] then bossSpots[id] = cf end
+end
 Builtin.runRaidsNew = function(forced: boolean?): boolean
 	local rem = ReplicatedStorage:FindFirstChild("Remotes")
 	local toWorld = rem and rem:FindFirstChild("TeleportToWorld")
