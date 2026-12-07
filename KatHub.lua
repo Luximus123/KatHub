@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.36 (mining + card list scan)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.37 (mining recorder)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -4706,6 +4706,29 @@ local function buildConfigTab()
 	end
 	if LocalPlayer.Character then task.spawn(watchSeat, LocalPlayer.Character) end
 	track(LocalPlayer.CharacterAdded:Connect(watchSeat))
+	local recRemotes = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+	if recRemotes then
+		for _, r in recRemotes:GetChildren() do
+			local n = string.upper(r.Name)
+			if r:IsA("RemoteEvent") and (string.find(n, "MINING") or string.find(n, "DIG")) then
+				track(r.OnClientEvent:Connect(function(...)
+					if State.recordBoats then
+						local args = table.pack(...)
+						task.spawn(function()
+							print(("[DagonHub][Rec] server -> %s(%s)"):format(r.Name, string.sub(dump(args), 1, 1500)))
+						end)
+					end
+				end))
+			end
+		end
+	end
+	createToggle("Record my actions (mining etc.)", "Debug: logs every game action while YOU do something once (mine an ore, dig...)", false, function(on)
+		State.recordBoats = on
+		if on then
+			startRecorder()
+			setStatus("Recording - mine a few ores yourself, then 'check the log'")
+		end
+	end)
 	createToggle("Record boat actions", "Debug: logs what happens while YOU spawn/ride a boat once", false, function(on)
 		State.recordBoats = on
 		if on then
@@ -5175,6 +5198,35 @@ Builtin.buildTeleportTab = function()
 						end
 					end
 				end
+			end
+			local maps = workspace:FindFirstChild("Maps")
+			local cavern = maps and maps:FindFirstChild("CrystalCavern")
+			if cavern then
+				add("CrystalCavern children:")
+				for i, c in cavern:GetChildren() do
+					if i > 80 then add("  ...") break end
+					add(("  %s (%s) @ %s%s | %d inside"):format(c.Name, c.ClassName, pos(c), attrs(c), #c:GetDescendants()))
+				end
+			end
+			local oreCount = 0
+			for i, d in workspace:GetDescendants() do
+				if i % 5000 == 0 then task.wait() end
+				if (d:IsA("Model") or d:IsA("BasePart")) and oreCount < 30 then
+					for k in d:GetAttributes() do
+						local u = string.upper(k)
+						if string.find(u, "ORE") or string.find(u, "MINE") or string.find(u, "HP") or string.find(u, "NODE") then
+							oreCount += 1
+							add(("ORE? %s (%s) @ %s%s"):format(d:GetFullName(), d.ClassName, pos(d), attrs(d)))
+							break
+						end
+					end
+				end
+			end
+			local rs = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes")
+			local getState = rs and rs:FindFirstChild("MiningGetState")
+			if getState and getState:IsA("RemoteFunction") then
+				local ok, st = pcall(function() return getState:InvokeServer() end)
+				add("MiningGetState -> " .. (ok and (if type(st) == "table" then game:GetService("HttpService"):JSONEncode(st) else tostring(st)) or ("error " .. tostring(st))):sub(1, 4000))
 			end
 			for _, holder in { LocalPlayer:FindFirstChild("Backpack"), LocalPlayer.Character } do
 				local pick = holder and holder:FindFirstChild("Pickaxe")
