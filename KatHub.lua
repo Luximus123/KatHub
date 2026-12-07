@@ -264,6 +264,23 @@ if not (function(): boolean
 end)() then
 	return
 end
+do
+	local env = getfenv() :: any
+	if type(env.getgenv) == "function" then
+		local g = env.getgenv()
+		if type(g.KatHubStop) == "function" then
+			pcall(g.KatHubStop)
+			g.KatHubStop = nil
+		end
+	end
+	pcall(function()
+		local pg = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+		local marker = pg:FindFirstChild("KatHubInstanceToken")
+		if marker then marker.Value = "replaced-" .. tostring(os.clock()) end
+		local oldGui = pg:FindFirstChild("DagonFarmHub")
+		if oldGui then oldGui:Destroy() end -- the old menu's Destroying handler shuts that copy down too
+	end)
+end
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local ISLAND_FOLDER_NAME = "SeaBossZone"    -- folder in workspace
 local ISLAND_PART_NAME   = "SeaBossIsland"  -- the block inside it you land on
@@ -402,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.48 (raid waits for each phase)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.49 (re-execute replaces the old copy)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -7729,5 +7746,6 @@ do
 	end
 end
 screenGui.Destroying:Connect(function()
+	pcall(shutdown)
 	State.alive = false
 end)
