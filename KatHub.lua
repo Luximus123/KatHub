@@ -402,7 +402,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.37 (mining recorder)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.37.1 (riddle card data)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5167,8 +5167,8 @@ Builtin.buildTeleportTab = function()
 								if type(v) == "table" then
 									local okJ, json = pcall(function() return Http:JSONEncode(v) end)
 									local up = okJ and string.upper(json) or ""
-									if okJ and #json < 2500 and (string.find(up, "OTAKU") or
-										(string.find(up, "SECRET") and (string.find(up, "ANGLER") or string.find(up, "SEER")))) then
+									if okJ and #json < 2500 and (string.find(up, "OTAKU") or string.find(up, "SC_KURAPIKA") or string.find(up, "RIDDLE")
+										or (string.find(up, "SECRET") and (string.find(up, "ANGLER") or string.find(up, "SEER")))) then
 										found += 1
 										add(("%s.%s = %s"):format(path, tostring(k), json))
 									elseif not okJ or #json >= 2500 then
