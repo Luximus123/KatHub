@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.78.4 (tower cards)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.78.5 (scan: cards + expedition)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5988,6 +5988,31 @@ Builtin.buildTeleportTab = function()
 					if d:IsA("TextLabel") and n < 120 and isOnScreen(d) and d.AbsolutePosition.X > w * 0.6 and d.Text ~= "" then
 						n += 1
 						add(("%s | x=%d y=%d | %q"):format(d:GetFullName(), d.AbsolutePosition.X, d.AbsolutePosition.Y, string.sub(d.Text, 1, 80)))
+					end
+				end
+			end)
+			add("\n-- Any text mentioning CARD (labels + buttons, shown or not)")
+			pcall(function()
+				local n = 0
+				for _, d in PlayerGui:GetDescendants() do
+					if (d:IsA("TextLabel") or d:IsA("TextButton")) and n < 80 then
+						local t = string.upper(d.Text)
+						if string.find(t, "CARD", 1, true) and string.find(t, "%d") then
+							n += 1
+							add(("%s | onScreen=%s x=%d y=%d | %q"):format(d:GetFullName(), tostring(isOnScreen(d)),
+								d.AbsolutePosition.X, d.AbsolutePosition.Y, string.sub(d.Text, 1, 80)))
+						end
+					end
+				end
+			end)
+			add("\n-- Expedition window buttons")
+			pcall(function()
+				local eg = PlayerGui:FindFirstChild("ExpeditionGui")
+				if not eg then add("(no ExpeditionGui)") return end
+				for _, d in eg:GetDescendants() do
+					if d:IsA("GuiButton") then
+						add(("%s | %s | visible=%s onScreen=%s | text=%q"):format(d:GetFullName(), d.ClassName, tostring(d.Visible),
+							tostring(isOnScreen(d)), tostring(getText(d))))
 					end
 				end
 			end)
