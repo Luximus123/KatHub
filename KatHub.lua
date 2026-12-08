@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.74 (away mode)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.75 (world boss once)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6390,6 +6390,7 @@ Builtin.buildWorldBoss = function()
 				if name == "WorldBossSync" and type(data) == "table" then
 					wb.inFight = data.inFight == true
 					if data.repeatOn ~= nil then wb.repeatOn = data.repeatOn == true wb.synced = true end
+					if data.killedThisSpawn ~= nil then wb.killedThisSpawn = data.killedThisSpawn == true end
 					local copy = {}
 					for k, v in data do
 						if k ~= "shop" and k ~= "quests" and k ~= "kills" and k ~= "globalKills" and k ~= "medals" then copy[k] = v end
@@ -6539,6 +6540,63 @@ Builtin.buildWorldBoss = function()
 	createToggle("Use the game's Repeat", "Turns on the World Boss Repeat before the first fight so the game chains the fights itself", true, function(on)
 		wb.useRepeat = on
 		repeatTried = false
+	end)
+	wb.once = false
+	Builtin.worldBossOnce = function(): boolean
+		wb.onceNow = true
+		return action ~= nil
+	end
+	local leavesLabel: TextLabel? = nil
+	local function leavesIn(): number?
+		if not (leavesLabel and leavesLabel.Parent) then
+			leavesLabel = nil
+			for _, d in PlayerGui:GetDescendants() do
+				if d:IsA("TextLabel") and string.match(string.upper(d.Text), "LEAVES%s+%d+:%d+") then leavesLabel = d break end
+			end
+		end
+		if not leavesLabel then return nil end
+		local m, sec = string.match(string.upper(leavesLabel.Text), "LEAVES%s+(%d+):(%d+)")
+		return if m then tonumber(m) * 60 + tonumber(sec) else nil
+	end
+	task.spawn(function()
+		local nextOnce = 0
+		while State.alive do
+			task.wait(1)
+			local want = (wb.once and not wb.on and not wb.killedThisSpawn) or wb.onceNow
+			if want and action and os.clock() >= nextOnce and not wb.inFight and not State.raidActive
+				and State.phase ~= "Fighting" then
+				if wb.synced and wb.repeatOn then fire("repeat") task.wait(1) end
+				local sentAt = os.clock()
+				fire("fight")
+				local deadline = os.clock() + 5
+				while os.clock() < deadline and wb.notifyAt < sentAt and not wb.inFight do task.wait(0.1) end
+				local msg = if wb.notifyAt >= sentAt then string.upper(wb.lastNotify) else ""
+				if string.find(msg, "KILL", 1, true) or wb.inFight then
+					local untilT = os.clock() + 30
+					while os.clock() < untilT and not wb.killedThisSpawn do task.wait(0.2) end
+					wb.killedThisSpawn = true
+					wb.onceNow = false
+					local leaves = leavesIn()
+					nextOnce = os.clock() + (if leaves then leaves + 5 else 600)
+					print(("[DagonHub][WorldBoss] Killed it once this spawn - next check in %ds"):format(math.floor(nextOnce - os.clock())))
+				else
+					local cd = cooldownFrom(msg)
+					if cd then
+						wb.killedThisSpawn = false
+						wb.returnsAt = os.time() + cd
+						nextOnce = os.clock() + math.clamp(cd + 3, 10, 3700)
+					else
+						nextOnce = os.clock() + 30
+					end
+				end
+			end
+			if wb.once and wb.killedThisSpawn and os.clock() >= nextOnce then
+				wb.killedThisSpawn = false
+			end
+		end
+	end)
+	createToggle("World Boss once per spawn", "One kill each time the boss comes back (counts you for the meter milestones), then back to Dagon. Use instead of Auto World Boss", false, function(on)
+		wb.once = on
 	end)
 	createToggle("Fast world boss fights", "Skips the battle view and starts the next fight the moment one ends", true, function(on)
 		wb.fast = on
@@ -7355,6 +7413,7 @@ Builtin.buildDiscordBot = function()
 				{ name = "`!hide [name]` / `!show [name]`", value = "Hide / show the KatHub menu (like RightShift)", inline = false },
 				{ name = "`!where [name]`", value = "What each account is doing right now", inline = false },
 				{ name = "`!worldboss status` / `!raids status`", value = "Boss up or back in X min / raid window, timer, done", inline = false },
+				{ name = "`!worldboss once [name]`", value = "One World Boss kill now (counts for milestones), then back to farming", inline = false },
 				{ name = "`!timer <min> <command>` / `!timers`", value = "Run a command later - `!timer 60 raids off`", inline = false },
 				{ name = "`!report` / `!summary [at <hour>]`", value = "All-accounts status now / today's totals (or set the daily time)", inline = false },
 				{ name = "`!pingme [off]`", value = "@mention you on important alerts", inline = false },
@@ -7464,6 +7523,10 @@ Builtin.buildDiscordBot = function()
 			local body = table.concat(lines, "\n")
 			if #body > 3900 then body = string.sub(body, 1, 3890) .. "\n..." end
 			card(msg.id, COLORS.help, LocalPlayer.Name .. " - toggles", body)
+		elseif cmd == "worldboss" and words[1] == "once" then
+			if not isMe(words[2]) then return end
+			local ok = Builtin.worldBossOnce and Builtin.worldBossOnce()
+			card(msg.id, COLORS.farm, LocalPlayer.Name, if ok then "Fighting the World Boss once (as soon as it's not busy with Dagon or a raid)." else "World Boss remote not found.")
 		elseif (cmd == "worldboss" or cmd == "raids") and words[1] == "status" then
 			if not isMe(words[2]) then return end
 			if cmd == "worldboss" then
