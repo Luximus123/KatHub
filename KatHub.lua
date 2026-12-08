@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.65 (dagon status)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.66 (dagon diagnostics)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6183,8 +6183,31 @@ Builtin.buildDagonPanel = function()
 	local barL = infoLine("Bar")
 	local timeL = infoLine("Time left")
 	local paceL = infoLine("Pace")
-	formL.Text, barL.Text, timeL.Text, paceL.Text = "not up", "-", "-", "-"
-	local st = { active = false, form = 0, name = "", bar = 0, barMax = 0, endsAt = 0, samples = {}, posted = {}, keysLogged = false }
+	local shareL = infoLine("My share")
+	local tallyL = infoLine("Ended at form 1/2/3/4")
+	formL.Text, barL.Text, timeL.Text, paceL.Text, shareL.Text = "not up", "-", "-", "-", "-"
+	local st = { active = false, form = 0, name = "", bar = 0, barMax = 0, endsAt = 0, samples = {}, posted = {}, keysLogged = false,
+		myShare = 0, minShare = 0.05, maxForm = 0, maxName = "", spawnedAt = 0, last = nil :: any }
+	local env5 = getfenv() :: any
+	local TALLY_PATH = "DagonHub/dagon_tally_" .. LocalPlayer.Name .. ".json"
+	local tally = { 0, 0, 0, 0 }
+	pcall(function()
+		if type(env5.isfile) == "function" and env5.isfile(TALLY_PATH) then
+			local t = game:GetService("HttpService"):JSONDecode(env5.readfile(TALLY_PATH))
+			for i = 1, 4 do tally[i] = tonumber(t[i]) or 0 end
+		end
+	end)
+	local function tallyText(): string
+		local total = tally[1] + tally[2] + tally[3] + tally[4]
+		if total == 0 then return "none yet" end
+		return ("%d / %d / %d / %d  (Toji %d%% of %d)"):format(tally[1], tally[2], tally[3], tally[4],
+			math.floor(tally[4] / total * 100 + 0.5), total)
+	end
+	Builtin.dagonInfo = function(): any
+		local src = if st.active then { form = st.maxForm, name = st.maxName, share = st.myShare, minShare = st.minShare, secs = os.clock() - st.spawnedAt } else st.last
+		if not src then return nil end
+		return { form = src.form, name = src.name, share = src.share, minShare = src.minShare, secs = src.secs, tally = tallyText() }
+	end
 	local FORM_NAMES = { "Baby", "Awakened", "Domain", "Toji" }
 	local function short(n: number): string
 		if n >= 1e6 then return ("%.1fM"):format(n / 1e6) end
@@ -6211,11 +6234,28 @@ Builtin.buildDagonPanel = function()
 				table.sort(keys)
 				print("[DagonHub][Dagon] Sync fields: " .. table.concat(keys, ", "))
 			end
+			local wasActive = st.active
 			st.active = data.active == true
+			if st.active and not wasActive then
+				st.spawnedAt, st.maxForm, st.maxName, st.myShare = os.clock(), 0, "", 0
+			end
 			if not st.active then
+				if wasActive and st.maxForm >= 1 and st.maxForm <= 4 then
+					st.last = { form = st.maxForm, name = st.maxName, share = st.myShare, minShare = st.minShare, secs = os.clock() - st.spawnedAt }
+					tally[st.maxForm] += 1
+					pcall(function()
+						if type(env5.writefile) == "function" then
+							env5.writefile(TALLY_PATH, game:GetService("HttpService"):JSONEncode(tally))
+						end
+					end)
+					print(("[DagonHub][Dagon] Over after %ds - highest form %d (%s), my share %.1f%%"):format(
+						math.floor(st.last.secs), st.maxForm, st.maxName, st.myShare * 100))
+				end
 				st.form, st.samples, st.posted = 0, {}, {}
 				return
 			end
+			st.myShare = tonumber(data.myShare) or st.myShare
+			st.minShare = tonumber(data.minShare) or st.minShare
 			local form = tonumber(data.formIndex) or st.form
 			if form ~= st.form then
 				if st.form > 0 then
@@ -6234,6 +6274,7 @@ Builtin.buildDagonPanel = function()
 				end
 			end
 			st.name = tostring(data.formName or FORM_NAMES[form] or "?")
+			if form >= st.maxForm then st.maxForm, st.maxName = form, st.name end
 			st.bar = tonumber(data.bar) or st.bar
 			st.barMax = tonumber(data.barMax) or st.barMax
 			st.endsAt = tonumber(data.endsAt) or st.endsAt
@@ -6244,9 +6285,13 @@ Builtin.buildDagonPanel = function()
 	task.spawn(function()
 		while State.alive do
 			task.wait(1)
+			tallyL.Text = tallyText()
 			if not st.active then
-				formL.Text, barL.Text, timeL.Text, paceL.Text = "not up", "-", "-", "-"
+				formL.Text, barL.Text, timeL.Text, paceL.Text, shareL.Text = "not up", "-", "-", "-", "-"
 			else
+				shareL.Text = ("%.1f%% (need %d%%)%s"):format(st.myShare * 100, math.floor(st.minShare * 100 + 0.5),
+					if st.myShare < st.minShare then " - NO DROPS YET" else "")
+				shareL.TextColor3 = if st.myShare < st.minShare then Color3.fromRGB(224, 108, 108) else Theme.Text
 				formL.Text = ("%d/4  %s"):format(st.form, st.name)
 				local pct = if st.barMax > 0 then st.bar / st.barMax * 100 else 0
 				barL.Text = ("%s / %s  (%d%%)"):format(short(st.bar), short(st.barMax), math.floor(pct))
@@ -6607,7 +6652,17 @@ local function buildWebhook()
 		table.move(rest, 1, #rest, #top + 1, top)
 		local text = #top > 0 and table.concat(top, "\n") or "_Nothing detected_"
 		if #text > 3900 then text = string.sub(text, 1, 3890) .. "\n..." end
-		send({ title = ("Dagon #%d defeated"):format(number), description = text, color = 0x1ABC9C })
+		local fields = nil
+		local info = Builtin.dagonInfo and Builtin.dagonInfo()
+		if info then
+			fields = {
+				{ name = "Highest form", value = ("%d/4 - %s"):format(info.form, tostring(info.name)), inline = true },
+				{ name = "My share", value = ("%.1f%%%s"):format(info.share * 100, if info.share < info.minShare then " (under 5%: no drops)" else ""), inline = true },
+				{ name = "Lasted", value = ("%ds"):format(math.floor(info.secs)), inline = true },
+				{ name = "Ended at form 1/2/3/4", value = info.tally, inline = false },
+			}
+		end
+		send({ title = ("Dagon #%d defeated"):format(number), description = text, color = 0x1ABC9C, fields = fields })
 	end
 	local cardNames: { [string]: string }? = nil
 	local function loadCardNames()
