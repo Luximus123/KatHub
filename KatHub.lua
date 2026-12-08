@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.78.2 (!scan)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.78.3 (once-mode diagnostics)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6642,8 +6642,17 @@ Builtin.buildWorldBoss = function()
 	Builtin.worldBossMeter = meter
 	task.spawn(function()
 		local nextOnce = 0
+		local lastWhy = 0
 		while State.alive do
 			task.wait(1)
+			if wb.once and not wb.on and os.clock() - lastWhy > 300 then
+				lastWhy = os.clock()
+				local okM, cur, max = pcall(meter)
+				local okL, left = pcall(leavesIn)
+				print(("[DagonHub][WorldBoss] Once-mode check: meter %s/%s, leaves in %s, killedThisSpawn=%s, inFight=%s, phase=%s, raid=%s"):format(
+					tostring(okM and cur), tostring(okM and max), tostring(okL and left), tostring(wb.killedThisSpawn),
+					tostring(wb.inFight), tostring(State.phase), tostring(State.raidActive)))
+			end
 			local want = (wb.once and not wb.on and not wb.killedThisSpawn and meterFull()
 				and (leavesIn() or 999) > 20) or wb.onceNow
 			if want and action and os.clock() >= nextOnce and not wb.inFight and not State.raidActive
