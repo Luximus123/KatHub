@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.72 (HUD over black screen)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.73 (!hide / !show)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -7154,6 +7154,7 @@ Builtin.buildDiscordBot = function()
 				{ name = "`!raids` / `!worldboss` / `!fishonly` `on|off [name]`", value = "Shortcuts", inline = false },
 				{ name = "`!config <name> [account]` / `!configs`", value = "Load a saved config / list them", inline = false },
 				{ name = "`!log [name]` / `!stats [name]`", value = "Last 15 log lines / session stats", inline = false },
+				{ name = "`!hide [name]` / `!show [name]`", value = "Hide / show the KatHub menu (like RightShift)", inline = false },
 			})
 			return
 		end
@@ -7342,6 +7343,10 @@ Builtin.buildDiscordBot = function()
 				{ name = "Instant Tickets", value = "+" .. gained, inline = true },
 				{ name = "Version", value = SCRIPT_VERSION, inline = true },
 			})
+		elseif cmd == "hide" or cmd == "show" then
+			if not isMe(words[1]) then return end
+			if Builtin.setMenuVisible then Builtin.setMenuVisible(cmd == "show") end
+			card(msg.id, COLORS.help, LocalPlayer.Name, "KatHub menu " .. (if cmd == "show" then "shown" else "hidden") .. " - it keeps running either way.")
 		elseif cmd == "rejoin" then
 			local arg = words[1]
 			if not arg or arg == "all" or string.sub(me, 1, #arg) ~= arg then return end
@@ -7585,6 +7590,12 @@ track(UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		window.Visible = not window.Visible
 	end
 end))
+Builtin.setMenuVisible = function(on: boolean)
+	window.Visible = on
+end
+Builtin.menuVisible = function(): boolean
+	return window.Visible
+end
 function closeAnimation()
 	restoreGraphics()
 	tween(windowScale, 0.12, { Scale = 0.95 })
