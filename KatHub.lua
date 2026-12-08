@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.78.3 (once-mode diagnostics)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.78.4 (tower cards)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5979,6 +5979,18 @@ Builtin.buildTeleportTab = function()
 				table.sort(names)
 				add(table.concat(names, ", "))
 			end
+			add("\n-- Right side of the screen (visible text)")
+			pcall(function()
+				local cam = workspace.CurrentCamera
+				local w = if cam then cam.ViewportSize.X else 1920
+				local n = 0
+				for _, d in PlayerGui:GetDescendants() do
+					if d:IsA("TextLabel") and n < 120 and isOnScreen(d) and d.AbsolutePosition.X > w * 0.6 and d.Text ~= "" then
+						n += 1
+						add(("%s | x=%d y=%d | %q"):format(d:GetFullName(), d.AbsolutePosition.X, d.AbsolutePosition.Y, string.sub(d.Text, 1, 80)))
+					end
+				end
+			end)
 			add("\n-- Sea boss + speed data modules")
 			local function ser(v: any, depth: number, seen: { [any]: boolean }): string
 				local t = typeof(v)
@@ -8041,8 +8053,23 @@ Builtin.buildDiscordBot = function()
 			card(msg.id, COLORS.help, LocalPlayer.Name, "Scanning the game - the scan file will be ready in a few seconds.")
 		elseif cmd == "floor" or cmd == "tower" then
 			if not isMe(words[1]) then return end
+			local cardsText: string? = nil
+			pcall(function()
+				local cam = workspace.CurrentCamera
+				local w = if cam then cam.ViewportSize.X else 1920
+				for _, d in PlayerGui:GetDescendants() do
+					if d:IsA("TextLabel") and d.AbsolutePosition.X > w * 0.55 and isOnScreen(d) then
+						local t = string.upper(d.Text)
+						if string.find(t, "CARD", 1, true) and string.find(t, "%d") then
+							cardsText = d.Text
+							break
+						end
+					end
+				end
+			end)
 			if not towerFloor then
-				card(msg.id, COLORS.dagon, LocalPlayer.Name, "Haven't seen the Infinite Castle floor yet - it shows up once the tower moves a floor.")
+				card(msg.id, COLORS.dagon, LocalPlayer.Name, "Haven't seen the Infinite Castle floor yet - it shows up once the tower moves a floor."
+					.. (if cardsText then "\nCards counter: " .. (string.gsub(cardsText :: string, "<[^>]+>", "")) else ""))
 				return
 			end
 			local gainedF = towerFloor - (floorAtStart or towerFloor)
@@ -8052,6 +8079,7 @@ Builtin.buildDiscordBot = function()
 				{ name = "This session", value = "+" .. commas(gainedF), inline = true },
 				{ name = "Per hour", value = commas(gainedF / up * 3600), inline = true },
 				{ name = "Updated", value = ago(towerFloorAt), inline = true },
+				{ name = "Cards counter", value = if cardsText then (string.gsub(cardsText, "<[^>]+>", "")) else "not found on screen", inline = false },
 			})
 		elseif cmd == "castle" then
 			if not isMe(words[1]) then return end
