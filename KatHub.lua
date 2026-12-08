@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.69 (discord commands+)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.70 (remote control)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -4786,6 +4786,7 @@ local function buildConfigTab()
 		table.sort(names)
 		return names
 	end
+	Builtin.listConfigs = listConfigs
 	local function configPath(name: string): string
 		return CONFIG_DIR .. "/" .. name .. ".json"
 	end
@@ -4804,6 +4805,7 @@ local function buildConfigTab()
 		apply(data)
 		return true
 	end
+	Builtin.loadConfig = loadConfig
 	local function getAutoload(): string
 		if not canFiles() then return "" end
 		local ok, v = pcall(function()
@@ -6463,6 +6465,7 @@ Builtin.buildWorldBoss = function()
 			end
 		end
 	end)
+	Builtin.worldBossFights = function(): number return wb.kills end
 	content = farmPage
 	createToggle("Auto World Boss", "Fights the world boss straight away whenever it's off cooldown (no window, no teleport). Works with Fish Dagon out only", false, function(on)
 		wb.on = on
@@ -6992,6 +6995,8 @@ Builtin.buildDiscordBot = function()
 			allowed_mentions = { parse = {} },
 		})
 	end
+	local dagonsDone = 0
+	local startedAt = os.clock()
 	local lastDrops: { string } = {}
 	local lastDropsAt = 0
 	local prevDone = Builtin.onDagonDone
@@ -7004,6 +7009,7 @@ Builtin.buildDiscordBot = function()
 			end
 		end
 		lastDropsAt = os.time()
+		dagonsDone += 1
 	end
 	local function myAccountsHere(): { string }
 		local strangers = {}
@@ -7045,6 +7051,13 @@ Builtin.buildDiscordBot = function()
 				{ name = "`!drops [name]`", value = "What the last Dagon dropped", inline = false },
 				{ name = "`!stop [name]` / `!start [name]`", value = "Turn Master Farm off / on", inline = false },
 				{ name = "`!rejoin <name>`", value = "Close that Roblox window so Account Manager relaunches it (name required)", inline = false },
+				{ name = "`!update [name]`", value = "Load the newest KatHub from GitHub - no re-executing", inline = false },
+				{ name = "`!restart [name]`", value = "Restart the farm loop (if it looks stuck)", inline = false },
+				{ name = "`!toggle <setting> on|off [name]`", value = "Any hub toggle - `!toggle fast attack off lxv`", inline = false },
+				{ name = "`!toggles [name]`", value = "Every toggle and whether it's on", inline = false },
+				{ name = "`!raids` / `!worldboss` / `!fishonly` `on|off [name]`", value = "Shortcuts", inline = false },
+				{ name = "`!config <name> [account]` / `!configs`", value = "Load a saved config / list them", inline = false },
+				{ name = "`!log [name]` / `!stats [name]`", value = "Last 15 log lines / session stats", inline = false },
 			})
 			return
 		end
@@ -7117,6 +7130,122 @@ Builtin.buildDiscordBot = function()
 			if t then t.set(on) else State.farmEnabled = on end
 			card(msg.id, if on then COLORS.online else COLORS.farm, LocalPlayer.Name,
 				"Master Farm turned **" .. (on and "on" or "off") .. "**")
+		elseif cmd == "update" then
+			if not isMe(words[1]) then return end
+			local g = type(env.getgenv) == "function" and env.getgenv() or {}
+			local url = g.KatHubURL or "https://raw.githubusercontent.com/Luximus123/KatHub/refs/heads/main/KatHub.lua"
+			url = string.gsub(url, "/KatHub/[0-9a-f]+/KatHub%.lua", "/KatHub/refs/heads/main/KatHub.lua")
+			card(msg.id, COLORS.help, LocalPlayer.Name, "Updating KatHub (was " .. SCRIPT_VERSION .. ")...")
+			task.wait(1)
+			task.spawn(function()
+				local ok, err = pcall(function()
+					local code = game:HttpGet(url .. "?t=" .. tostring(os.time()))
+					local fn = loadstring(code)
+					if not fn then error("couldn't compile the download") end
+					fn()
+				end)
+				if not ok then card(msg.id, COLORS.warn, LocalPlayer.Name, "Update failed: " .. tostring(err)) end
+			end)
+		elseif cmd == "restart" then
+			if not isMe(words[1]) then return end
+			if Builtin.restartFarm then
+				Builtin.restartFarm("Discord !restart")
+				card(msg.id, COLORS.farm, LocalPlayer.Name, "Farm loop restarted.")
+			else
+				card(msg.id, COLORS.warn, LocalPlayer.Name, "Restart isn't available in this version.")
+			end
+		elseif cmd == "toggles" then
+			if not isMe(words[1]) then return end
+			local lines = {}
+			for _, name in toggleOrder do
+				local t = toggleRegistry[name]
+				if t then table.insert(lines, (if t.get() then "🟢 " else "⚫ ") .. name) end
+			end
+			local body = table.concat(lines, "\n")
+			if #body > 3900 then body = string.sub(body, 1, 3890) .. "\n..." end
+			card(msg.id, COLORS.help, LocalPlayer.Name .. " - toggles", body)
+		elseif cmd == "toggle" or cmd == "raids" or cmd == "worldboss" or cmd == "fishonly" then
+			local query, state, who
+			if cmd == "toggle" then
+				local idx = table.find(words, "on") or table.find(words, "off")
+				if idx and idx > 1 then
+					query = table.concat(words, " ", 1, idx - 1)
+					state, who = words[idx], words[idx + 1]
+				end
+			else
+				local SHORT = { raids = "auto raids", worldboss = "auto world boss", fishonly = "fish dagon out only" }
+				query = SHORT[cmd]
+				state, who = words[1], words[2]
+			end
+			if not query or (state ~= "on" and state ~= "off") then
+				if myAccountsHere()[1] == me then
+					card(msg.id, COLORS.warn, "How to use it",
+						"`!toggle <setting> on|off [name]` - e.g. `!toggle fast attack off lxv`\n`!raids on`, `!worldboss off cel`, `!fishonly on`")
+				end
+				return
+			end
+			if not isMe(who) then return end
+			local q = normalize(query)
+			local starts, contains = {}, {}
+			for _, name in toggleOrder do
+				local n = normalize(name)
+				if n == q then starts = { name } contains = {} break end
+				if string.sub(n, 1, #q) == q then table.insert(starts, name)
+				elseif string.find(n, q, 1, true) then table.insert(contains, name) end
+			end
+			local hits = if #starts > 0 then starts else contains
+			if #hits == 0 then
+				card(msg.id, COLORS.warn, LocalPlayer.Name, "No setting matches `" .. query .. "` - try `!toggles`.")
+			elseif #hits > 1 then
+				card(msg.id, COLORS.warn, LocalPlayer.Name,
+					"More than one setting matches - be more specific:\n" .. table.concat(hits, "\n", 1, math.min(#hits, 10)))
+			else
+				local name = hits[1]
+				toggleRegistry[name].set(state == "on")
+				card(msg.id, if state == "on" then COLORS.online else COLORS.farm, LocalPlayer.Name,
+					("**%s** turned **%s**"):format(name, state))
+			end
+		elseif cmd == "config" or cmd == "configs" then
+			local cfgName, who = words[1], words[2]
+			if cmd == "configs" or not cfgName or cfgName == "list" then
+				if not isMe(if cmd == "configs" then words[1] else who) then return end
+				local list = Builtin.listConfigs and Builtin.listConfigs() or {}
+				card(msg.id, COLORS.help, LocalPlayer.Name .. " - saved configs",
+					if #list > 0 then table.concat(list, "\n") else "No saved configs.")
+				return
+			end
+			if not isMe(who) then return end
+			local real = nil
+			for _, n in (Builtin.listConfigs and Builtin.listConfigs() or {}) do
+				if string.lower(n) == cfgName then real = n end
+			end
+			if real and Builtin.loadConfig and Builtin.loadConfig(real) then
+				card(msg.id, COLORS.online, LocalPlayer.Name, "Loaded config **" .. real .. "**")
+			else
+				card(msg.id, COLORS.warn, LocalPlayer.Name, "No config named `" .. cfgName .. "` - try `!configs`.")
+			end
+		elseif cmd == "log" then
+			if not isMe(words[1]) then return end
+			local lines = {}
+			pcall(function()
+				for line in string.gmatch(env.readfile(LOG_PATH), "[^\n]+") do
+					table.insert(lines, line)
+					if #lines > 15 then table.remove(lines, 1) end
+				end
+			end)
+			local body = string.gsub(table.concat(lines, "\n"), "`", "'")
+			if #body > 3800 then body = string.sub(body, -3800) end
+			card(msg.id, COLORS.help, LocalPlayer.Name .. " - last log lines", "```\n" .. body .. "\n```")
+		elseif cmd == "stats" then
+			if not isMe(words[1]) then return end
+			local up = math.floor(os.clock() - startedAt)
+			card(msg.id, COLORS.dagon, LocalPlayer.Name .. " - this session", nil, {
+				{ name = "Uptime", value = ("%dh %02dm"):format(up // 3600, (up % 3600) // 60), inline = true },
+				{ name = "Dagons beaten", value = tostring(dagonsDone), inline = true },
+				{ name = "World Boss fights", value = tostring(if Builtin.worldBossFights then Builtin.worldBossFights() else 0), inline = true },
+				{ name = "Instant Tickets", value = "+" .. gained, inline = true },
+				{ name = "Version", value = SCRIPT_VERSION, inline = true },
+			})
 		elseif cmd == "rejoin" then
 			local arg = words[1]
 			if not arg or arg == "all" or string.sub(me, 1, #arg) ~= arg then return end
