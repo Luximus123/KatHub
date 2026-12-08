@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.68 (!help)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.69 (discord commands+)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6976,48 +6976,153 @@ Builtin.buildDiscordBot = function()
 		if #a ~= #b then return #a > #b end
 		return a > b
 	end
+	local COLORS = { tickets = 0xF1C40F, online = 0x2ECC71, dagon = 0x9B59B6, drops = 0x1ABC9C, items = 0x3498DB,
+		farm = 0xE67E22, help = 0x5865F2, warn = 0xE74C3C }
+	local function card(msgId: string, color: number, title: string, desc: string?, fields: { any }?)
+		api("POST", "/channels/" .. cfg.channel .. "/messages", {
+			embeds = { {
+				title = title,
+				description = desc,
+				color = color,
+				fields = fields,
+				footer = { text = "KatHub - " .. LocalPlayer.Name },
+				timestamp = DateTime.now():ToIsoDate(),
+			} },
+			message_reference = { message_id = msgId, fail_if_not_exists = false },
+			allowed_mentions = { parse = {} },
+		})
+	end
+	local lastDrops: { string } = {}
+	local lastDropsAt = 0
+	local prevDone = Builtin.onDagonDone
+	Builtin.onDagonDone = function(number: number, list: { any })
+		if prevDone then pcall(prevDone, number, list) end
+		lastDrops = {}
+		for _, item in list do
+			if not string.find(normalize(item.name), "BAR", 1, true) then
+				table.insert(lastDrops, ("+%s %s"):format(commas(item.amount), item.name))
+			end
+		end
+		lastDropsAt = os.time()
+	end
+	local function myAccountsHere(): { string }
+		local strangers = {}
+		if Builtin.strangersInServer then
+			for _, n in Builtin.strangersInServer() do strangers[string.lower(n)] = true end
+		end
+		local mine = {}
+		for _, plr in Players:GetPlayers() do
+			if not strangers[string.lower(plr.Name)] then table.insert(mine, string.lower(plr.Name)) end
+		end
+		table.sort(mine)
+		return mine
+	end
+	local function ago(t: number): string
+		local d = os.time() - t
+		if d < 60 then return d .. "s ago" end
+		if d < 3600 then return math.floor(d / 60) .. "m ago" end
+		return math.floor(d / 3600) .. "h ago"
+	end
 	local function handle(msg: any)
 		if type(msg) ~= "table" or type(msg.content) ~= "string" then return end
 		if type(msg.author) == "table" and msg.author.bot then return end
 		local text = string.lower(string.gsub(msg.content, "^%s+", ""))
-		local cmd, arg = string.match(text, "^!(%a+)%s*(%S*)")
+		local cmd, rest = string.match(text, "^!(%a+)%s*(.*)$")
 		if not cmd then return end
+		local words = {}
+		for w in string.gmatch(rest or "", "%S+") do table.insert(words, w) end
 		local me = string.lower(LocalPlayer.Name)
-		local forMe = arg == "" or arg == "all" or string.sub(me, 1, #arg) == arg
-		if not forMe and cmd ~= "help" and cmd ~= "commands" then return end
+		local function isMe(arg: string?): boolean
+			return arg == nil or arg == "" or arg == "all" or string.sub(me, 1, #(arg :: string)) == arg
+		end
+		if cmd == "help" or cmd == "commands" then
+			if myAccountsHere()[1] ~= me then return end
+			card(msg.id, COLORS.help, "KatHub commands", "Add a name to ask one account (`lxv` is enough). No name or `all` = every account.", {
+				{ name = "`!tickets [name]`", value = "Instant Tickets owned + gained this session", inline = false },
+				{ name = "`!items <item> [name]`", value = "Any item count - `!items neptune`, `!items grade lxv`", inline = false },
+				{ name = "`!online [name]`", value = "Who's in the game, server type, farm on/off", inline = false },
+				{ name = "`!dagon [name]`", value = "Live Dagon form/bar/share + how far every Dagon got", inline = false },
+				{ name = "`!drops [name]`", value = "What the last Dagon dropped", inline = false },
+				{ name = "`!stop [name]` / `!start [name]`", value = "Turn Master Farm off / on", inline = false },
+				{ name = "`!rejoin <name>`", value = "Close that Roblox window so Account Manager relaunches it (name required)", inline = false },
+			})
+			return
+		end
 		if cmd == "tickets" or cmd == "ticket" then
+			if not isMe(words[1]) then return end
 			requestItems()
 			task.wait(2.5)
 			local n = itemData and findTickets(itemData, 0)
-			if n then
-				reply(msg.id, ("**%s**: %s Instant Tickets (+%d this session)"):format(LocalPlayer.Name, commas(n), gained))
-			else
-				reply(msg.id, ("**%s**: couldn't read the total yet (+%d Instant Tickets this session)"):format(LocalPlayer.Name, gained))
+			card(msg.id, COLORS.tickets, LocalPlayer.Name, nil, {
+				{ name = "Instant Tickets", value = n and ("**" .. commas(n) .. "**") or "couldn't read yet", inline = true },
+				{ name = "This session", value = "+" .. gained, inline = true },
+			})
+		elseif cmd == "items" or cmd == "item" then
+			local query = words[1]
+			if not query or not isMe(words[2]) then return end
+			requestItems()
+			task.wait(2.5)
+			local data = itemData and itemData[1]
+			local lines = {}
+			if type(data) == "table" then
+				local q = normalize(query)
+				local hits = {}
+				for k, v in data do
+					if type(k) == "string" and type(v) == "number" and string.find(normalize(k), q, 1, true) then
+						table.insert(hits, { k = k, v = v })
+					end
+				end
+				table.sort(hits, function(x, y) return x.v > y.v end)
+				for i = 1, math.min(#hits, 12) do
+					table.insert(lines, ("`%s` **%s**"):format(string.gsub(hits[i].k, "_", " "), commas(hits[i].v)))
+				end
 			end
-		elseif cmd == "help" or cmd == "commands" then
-			local strangers = {}
-			if Builtin.strangersInServer then
-				for _, n in Builtin.strangersInServer() do strangers[string.lower(n)] = true end
-			end
-			local mine = {}
-			for _, plr in Players:GetPlayers() do
-				if not strangers[string.lower(plr.Name)] then table.insert(mine, string.lower(plr.Name)) end
-			end
-			table.sort(mine)
-			if mine[1] ~= string.lower(LocalPlayer.Name) then return end
-			reply(msg.id, table.concat({
-				"**KatHub commands**",
-				"`!tickets` - every account replies with its Instant Tickets",
-				"`!tickets <name>` - just that account (start of the name is enough: `!tickets lxv`)",
-				"`!online` - every account in the game: server type + farm on/off",
-				"`!online <name>` - just that account",
-				"`!help` - this list",
-				"Also works: `!ticket`, `!status`, `!commands`, `all` instead of a name. Replies take up to ~10 s.",
-			}, "\n"))
+			card(msg.id, COLORS.items, ("%s - \"%s\""):format(LocalPlayer.Name, query),
+				#lines > 0 and table.concat(lines, "\n") or "No items match that.")
 		elseif cmd == "online" or cmd == "status" then
+			if not isMe(words[1]) then return end
 			local strangers = Builtin.strangersInServer and Builtin.strangersInServer() or {}
-			reply(msg.id, ("**%s** is in - %s server, farm %s"):format(LocalPlayer.Name,
-				#strangers > 0 and "public" or "private", State.farmEnabled and "on" or "off"))
+			card(msg.id, COLORS.online, LocalPlayer.Name .. " is in", nil, {
+				{ name = "Server", value = #strangers > 0 and ("public (" .. #strangers .. " others)") or "private", inline = true },
+				{ name = "Master Farm", value = State.farmEnabled and "on" or "off", inline = true },
+				{ name = "Doing", value = tostring(State.masterStep or State.phase or "-"), inline = true },
+			})
+		elseif cmd == "dagon" then
+			if not isMe(words[1]) then return end
+			local info = Builtin.dagonInfo and Builtin.dagonInfo()
+			local up = Builtin.dagonShare ~= nil and State.phase == "Fighting"
+			local fields = {}
+			if info then
+				table.insert(fields, { name = up and "Now" or "Last Dagon",
+					value = ("Form %d/4 - %s"):format(info.form, tostring(info.name)), inline = true })
+				table.insert(fields, { name = "My share", value = ("%.1f%%"):format(info.share * 100)
+					.. (info.share < info.minShare and " (no drops)" or ""), inline = true })
+				table.insert(fields, { name = "Lasted", value = math.floor(info.secs) .. "s", inline = true })
+			end
+			table.insert(fields, { name = "Ended at form 1 / 2 / 3 / 4", value = info and info.tally or "none yet", inline = false })
+			card(msg.id, COLORS.dagon, LocalPlayer.Name .. " - Dagon", nil, fields)
+		elseif cmd == "drops" then
+			if not isMe(words[1]) then return end
+			if #lastDrops == 0 then
+				card(msg.id, COLORS.drops, LocalPlayer.Name .. " - last Dagon", "No Dagon finished since KatHub started.")
+			else
+				local body = table.concat(lastDrops, "\n")
+				if #body > 3900 then body = string.sub(body, 1, 3890) .. "\n..." end
+				card(msg.id, COLORS.drops, LocalPlayer.Name .. " - last Dagon (" .. ago(lastDropsAt) .. ")", body)
+			end
+		elseif cmd == "stop" or cmd == "start" then
+			if not isMe(words[1]) then return end
+			local on = cmd == "start"
+			local t = toggleRegistry["Master Farm"]
+			if t then t.set(on) else State.farmEnabled = on end
+			card(msg.id, if on then COLORS.online else COLORS.farm, LocalPlayer.Name,
+				"Master Farm turned **" .. (on and "on" or "off") .. "**")
+		elseif cmd == "rejoin" then
+			local arg = words[1]
+			if not arg or arg == "all" or string.sub(me, 1, #arg) ~= arg then return end
+			card(msg.id, COLORS.warn, LocalPlayer.Name, "Closing this Roblox window - Account Manager will relaunch it.")
+			task.wait(2)
+			pcall(function() game:Shutdown() end)
 		end
 	end
 	task.spawn(function()
