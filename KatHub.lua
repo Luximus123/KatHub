@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.63.2 (raid shop log)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.63.3 (quest dump)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6154,6 +6154,47 @@ Builtin.buildTeams = function()
 	slotButton("raid", "Raid")
 end
 Builtin.buildTeams()
+task.spawn(function()
+	local env = getfenv() :: any
+	local Http = game:GetService("HttpService")
+	local saved: { [string]: any } = {}
+	local function save()
+		pcall(function()
+			if type(env.writefile) == "function" then
+				env.writefile("DagonHub/quests_" .. LocalPlayer.Name .. ".json", Http:JSONEncode(saved))
+			end
+		end)
+	end
+	for _, name in { "SyncQuests", "SyncPeriodicQuests", "EvoQuestSync" } do
+		local r = findRemoteIn(ReplicatedStorage, name)
+		if r and r:IsA("RemoteEvent") then
+			track((r :: RemoteEvent).OnClientEvent:Connect(function(...)
+				local args = table.pack(...)
+				local key = name
+				if type(args[1]) == "string" then key = name .. ":" .. args[1] end -- e.g. weekly / daily
+				local ok = pcall(function() Http:JSONEncode(args) end)
+				saved[key] = if ok then args else tostring(args[1])
+				save()
+				print("[DagonHub][Quests] Saved " .. key)
+			end))
+		end
+	end
+	task.wait(6)
+	for _, call in { { "RequestQuests" }, { "RequestPeriodicQuests" }, { "RequestPeriodicQuests", "daily" }, { "RequestPeriodicQuests", "weekly" } } do
+		pcall(function()
+			local r = findRemoteIn(ReplicatedStorage, call[1])
+			if r and r:IsA("RemoteEvent") then (r :: RemoteEvent):FireServer(call[2])
+			elseif r and r:IsA("RemoteFunction") then
+				local res = (r :: RemoteFunction):InvokeServer(call[2])
+				if res ~= nil then
+					saved[call[1] .. ":" .. tostring(call[2]) .. " (reply)"] = res
+					save()
+				end
+			end
+		end)
+		task.wait(1)
+	end
+end)
 task.spawn(function()
 	local r = findRemoteIn(ReplicatedStorage, "RaidShopState")
 	if r and r:IsA("RemoteEvent") then
