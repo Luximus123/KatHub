@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.66 (dagon diagnostics)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.67 (share guard)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -3578,6 +3578,9 @@ createToggle("Fish Dagon out only", "Same loop as Master Farm, but never fights 
 	if on then setAutoFight(false, true) end
 	if not State.farmEnabled then setStatus("Stopping...") end
 end)
+createToggle("Fight for drops (share guard)", "Fish Dagon out only: fights until you have 6% of the bar so you still get Dagon drops, then only fishes", true, function(on)
+	State.shareGuard = on
+end)
 createToggle("Wait over water", "Off: go to the lobby after Dagon. On: stay, standing just above the water", false, function(on)
 	State.waitAtSea = on
 	if not on and State.atSea and Builtin.removeSeaPlatform then
@@ -6203,6 +6206,9 @@ Builtin.buildDagonPanel = function()
 		return ("%d / %d / %d / %d  (Toji %d%% of %d)"):format(tally[1], tally[2], tally[3], tally[4],
 			math.floor(tally[4] / total * 100 + 0.5), total)
 	end
+	Builtin.dagonShare = function(): (number, number)
+		return st.myShare, st.minShare
+	end
 	Builtin.dagonInfo = function(): any
 		local src = if st.active then { form = st.maxForm, name = st.maxName, share = st.myShare, minShare = st.minShare, secs = os.clock() - st.spawnedAt } else st.last
 		if not src then return nil end
@@ -8244,9 +8250,16 @@ local function masterLoop()
 				end
 				local where = if fightingFromBoat then " (from boat)" else ""
 				if State.fishOnly then
-					setAutoFight(false)
+					local share, need = 0, 0.05
+					if Builtin.dagonShare then share, need = Builtin.dagonShare() end
 					setAutoFish(true, reassert)
-					setStatus("Status: Dagon up - fishing only (not fighting)")
+					if State.shareGuard ~= false and share < need + 0.01 then
+						setAutoFight(true, reassert)
+						setStatus(("Status: Dagon - fighting for drops (share %.1f%%)"):format(share * 100))
+					else
+						setAutoFight(false)
+						setStatus(("Status: Dagon up - fishing only (share %.1f%%)"):format(share * 100))
+					end
 				elseif State.fastAttack then
 					setStatus("Status: Dagon - Fast Attacking" .. where)
 				else
