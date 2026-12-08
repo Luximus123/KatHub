@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.59 (fish dagon out only)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.60 (auto world boss)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6142,26 +6142,78 @@ Builtin.buildTeams = function()
 	slotButton("raid", "Raid")
 end
 Builtin.buildTeams()
-task.spawn(function()
+Builtin.buildWorldBoss = function()
 	local Http = game:GetService("HttpService")
+	local wb = { on = false, inFight = false, lastNotify = "", notifyAt = 0, nextTry = 0, kills = 0 }
+	local action = findRemoteIn(ReplicatedStorage, "WorldBossAction")
 	for _, name in { "WorldBossSync", "WorldBossNotify" } do
 		local r = findRemoteIn(ReplicatedStorage, name)
 		if r and r:IsA("RemoteEvent") then
 			local n = 0
-			track((r :: RemoteEvent).OnClientEvent:Connect(function(...)
+			track((r :: RemoteEvent).OnClientEvent:Connect(function(data, ...)
 				n += 1
-				if n > 12 then return end
-				local args = table.pack(...)
-				local parts = {}
-				for i = 1, args.n do
-					local ok, j = pcall(function() return Http:JSONEncode(args[i]) end)
-					parts[i] = ok and j or tostring(args[i])
+				if name == "WorldBossSync" and type(data) == "table" then
+					wb.inFight = data.inFight == true
+					if n <= 4 then
+						local copy = {}
+						for k, v in data do if k ~= "shop" then copy[k] = v end end
+						local ok, j = pcall(function() return Http:JSONEncode(copy) end)
+						print("[DagonHub][WorldBoss] Sync: " .. string.sub(ok and j or "?", 1, 1500))
+					end
+				elseif name == "WorldBossNotify" then
+					wb.lastNotify = tostring(data)
+					wb.notifyAt = os.clock()
+					print("[DagonHub][WorldBoss] " .. wb.lastNotify)
 				end
-				print(("[DagonHub][WorldBoss] %s: %s"):format(name, string.sub(table.concat(parts, " | "), 1, 1200)))
 			end))
 		end
 	end
-end)
+	local function cooldownFrom(text: string): number?
+		local u = string.upper(text)
+		local h, m, sec = string.match(u, "(%d+):(%d+):(%d+)")
+		if h then return tonumber(h) * 3600 + tonumber(m) * 60 + tonumber(sec) end
+		local mm, ss = string.match(u, "(%d+):(%d+)")
+		if mm then return tonumber(mm) * 60 + tonumber(ss) end
+		local total = 0
+		for num, unit in string.gmatch(u, "(%d+)%s*([HMS])") do
+			total += tonumber(num) * (if unit == "H" then 3600 elseif unit == "M" then 60 else 1)
+		end
+		return if total > 0 then total else nil
+	end
+	task.spawn(function()
+		while State.alive do
+			task.wait(2)
+			if wb.on and action and os.clock() >= wb.nextTry and not wb.inFight
+				and not State.raidActive and not (State.phase == "Fighting" and not State.fishOnly) then
+				local sentAt = os.clock()
+				pcall(function()
+					if action:IsA("RemoteEvent") then (action :: RemoteEvent):FireServer("fight")
+					else (action :: RemoteFunction):InvokeServer("fight") end
+				end)
+				local deadline = os.clock() + 4
+				while os.clock() < deadline and wb.notifyAt < sentAt do task.wait(0.2) end
+				local msg = if wb.notifyAt >= sentAt then string.upper(wb.lastNotify) else ""
+				if string.find(msg, "KILL", 1, true) or wb.inFight then
+					local untilT = os.clock() + 120
+					while wb.inFight and os.clock() < untilT do task.wait(0.5) end
+					wb.kills += 1
+					print("[DagonHub][WorldBoss] Fought the world boss (" .. wb.kills .. " this session)")
+					wb.nextTry = os.clock() + 55 * 60
+				else
+					local cd = cooldownFrom(msg)
+					wb.nextTry = os.clock() + (if cd then math.clamp(cd + 3, 10, 3700) else 60)
+					if cd then print(("[DagonHub][WorldBoss] On cooldown - trying again in %ds"):format(cd + 3)) end
+				end
+			end
+		end
+	end)
+	content = farmPage
+	createToggle("Auto World Boss", "Fights the world boss straight away whenever it's off cooldown (no window, no teleport). Works with Fish Dagon out only", false, function(on)
+		wb.on = on
+		wb.nextTry = 0
+		if on and not action then setStatus("World boss remote not found") end
+	end)
+end
 Builtin.buildPopupCloser = function()
 	local closeIt = true
 	content = miscPage
@@ -6205,6 +6257,7 @@ Builtin.buildPopupCloser = function()
 	end)
 end
 Builtin.buildPopupCloser()
+Builtin.buildWorldBoss()
 local function buildWebhook()
 	local env = getfenv() :: any
 	local Http = game:GetService("HttpService")
