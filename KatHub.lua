@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.70 (remote control)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.71 (low PC mode)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -4175,6 +4175,42 @@ end)
 createToggle("Black screen", "Fully black + stops drawing 3D - max FPS for AFK farming", false, function(on)
 	setBlackScreen(on)
 end)
+do
+	local envL = getfenv() :: any
+	local CAPS = { 10, 15, 20, 30 }
+	local capIndex = 2
+	local lowOn = false
+	local focused = true
+	local function applyCap()
+		if type(envL.setfpscap) ~= "function" then return end
+		local cap = if not lowOn then 60 elseif focused then CAPS[capIndex] else 8
+		pcall(envL.setfpscap, cap)
+	end
+	track(UserInputService.WindowFocusReleased:Connect(function() focused = false applyCap() end))
+	track(UserInputService.WindowFocused:Connect(function() focused = true applyCap() end))
+	createToggle("Low PC mode", "Caps FPS (8 when the window isn't focused) + turns on Reduce lag, Black screen, Hide players, Hide catch popups", false, function(on)
+		lowOn = on
+		if type(envL.setfpscap) ~= "function" and on then setStatus("This executor can't cap FPS - the other savers are still on") end
+		applyCap()
+		if on then
+			for _, name in { "Reduce lag", "Black screen", "Hide players & pets", "Hide catch popups" } do
+				local t = toggleRegistry[name]
+				if t and not t.get() then t.set(true) end
+			end
+		end
+	end)
+	local row = buttonRow()
+	local capB = createButton(row, "FPS cap: " .. CAPS[capIndex], false, UDim2.fromScale(1, 0))
+	withHint(capB, "Frame cap while Low PC mode is on and the window is focused (click to change)")
+	track(capB.MouseButton1Click:Connect(function()
+		capIndex = capIndex % #CAPS + 1
+		capB.Text = "FPS cap: " .. CAPS[capIndex]
+		applyCap()
+	end))
+	track(screenGui.Destroying:Connect(function()
+		if type(envL.setfpscap) == "function" then pcall(envL.setfpscap, 60) end
+	end))
+end
 local battleStore: { [Instance]: { [string]: any } } = {}
 task.spawn(function()
 	while State.alive and screenGui.Parent do
