@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.78.1 (speed data scan)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.78.2 (!scan)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5716,6 +5716,7 @@ Builtin.buildTeleportTab = function()
 	local scanRow = buttonRow()
 	local scanButton = createButton(scanRow, "Scan game (after an update)", false, UDim2.fromScale(1, 0))
 	withHint(scanButton, "Writes raids, NPCs, fishing buttons and rods to DagonHub/scan_<name>.txt")
+	Builtin.gameScanButton = scanButton
 	track(scanButton.MouseButton1Click:Connect(function()
 		task.spawn(function()
 			setStatus("Scanning the game...")
@@ -7551,7 +7552,7 @@ Builtin.buildDiscordBot = function()
 					"`!perf` - FPS / memory / ping  -  `!fps <cap>`  -  `!hide` `!show` menu",
 					"`!update` newest KatHub  -  `!rejoin <name>`  -  `!closeall confirm`",
 				}, "\n") },
-				{ name = "⏰ Alerts & timers", inline = false, value = "`!timer <min> <command>` `!timers` `!pingme [off]` `!log`" },
+				{ name = "⏰ Alerts & timers", inline = false, value = "`!timer <min> <command>` `!timers` `!pingme [off]` `!log` `!scan`" },
 			})
 			return
 		end
@@ -8020,6 +8021,15 @@ Builtin.buildDiscordBot = function()
 				{ name = "Toji", value = tostring(day.toji), inline = true },
 				{ name = "World Boss fights", value = tostring(wbNow - day.wbStart), inline = true },
 			})
+		elseif cmd == "scan" then
+			if not isMe(words[1]) then return end
+			local b = Builtin.gameScanButton
+			if not b then
+				card(msg.id, COLORS.warn, LocalPlayer.Name, "Scan isn't available in this version.")
+				return
+			end
+			clickAnywhere(b)
+			card(msg.id, COLORS.help, LocalPlayer.Name, "Scanning the game - the scan file will be ready in a few seconds.")
 		elseif cmd == "floor" or cmd == "tower" then
 			if not isMe(words[1]) then return end
 			if not towerFloor then
