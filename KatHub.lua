@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.55 (close on disconnect)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.56 (server type log)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5004,7 +5004,9 @@ local function buildConfigTab()
 		local g = type(env4.getgenv) == "function" and env4.getgenv() or {}
 		local autoRun = g.KatHubAutoRun == true
 		g.KatHubAutoRun = nil
-		local isPrivate = game.PrivateServerId ~= "" and game.PrivateServerOwnerId ~= 0
+		local isPrivate = game.PrivateServerId ~= ""
+		print(("[DagonHub] Server type: PrivateServerId=%q owner=%s autoRun=%s"):format(
+			game.PrivateServerId, tostring(game.PrivateServerOwnerId), tostring(autoRun)))
 		if autoRun and not isPrivate then
 			task.spawn(function()
 				task.wait(3)
