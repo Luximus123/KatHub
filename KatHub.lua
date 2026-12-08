@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.78.6 (!update skips cache)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.78.7 (expedition OK button)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6740,7 +6740,17 @@ Builtin.buildPopupCloser = function()
 	task.spawn(function()
 		while State.alive do
 			task.wait(1.5)
-			if closeExp and os.clock() - lastExp > 3 then
+			if closeExp and os.clock() - lastExp > 2 then
+				local eg = PlayerGui:FindFirstChild("ExpeditionGui")
+				local popup = eg and eg:FindFirstChild("ClaimPopup")
+				local ok = popup and popup:FindFirstChild("OkButton")
+				if ok and ok:IsA("GuiButton") and isOnScreen(ok) then
+					clickAnywhere(ok)
+					print("[DagonHub] Expedition rewards: pressed OK")
+					lastExp = os.clock()
+				end
+			end
+			if false and closeExp and os.clock() - lastExp > 3 then
 				for _, sg in PlayerGui:GetChildren() do
 					if sg:IsA("ScreenGui") and sg.Enabled and sg.Name ~= GUI_NAME then
 						local hasExp, hasDone = false, false
