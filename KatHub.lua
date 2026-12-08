@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.77 (more commands)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.77.1 (rejoin = close)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -7979,15 +7979,7 @@ Builtin.buildDiscordBot = function()
 		elseif cmd == "rejoin" then
 			local arg = words[1]
 			if not arg or arg == "all" or string.sub(me, 1, #arg) ~= arg then return end
-			card(msg.id, COLORS.warn, LocalPlayer.Name, "Rejoining this server...")
-			task.wait(1)
-			if Builtin.queueRerun then pcall(Builtin.queueRerun) end
-			local ok, err = pcall(function()
-				game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
-			end)
-			task.wait(15)
-			card(msg.id, COLORS.warn, LocalPlayer.Name, "In-game rejoin didn't work" ..
-				(if ok then "" else " (" .. tostring(err) .. ")") .. " - closing the game so Account Manager relaunches it.")
+			card(msg.id, COLORS.warn, LocalPlayer.Name, "Closing this Roblox window - Account Manager will relaunch it.")
 			task.wait(2)
 			pcall(function() game:Shutdown() end)
 		end
