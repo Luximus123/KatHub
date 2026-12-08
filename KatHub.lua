@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.78.5 (scan: cards + expedition)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.78.6 (!update skips cache)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -7684,6 +7684,13 @@ Builtin.buildDiscordBot = function()
 			local g = type(env.getgenv) == "function" and env.getgenv() or {}
 			local url = g.KatHubURL or "https://raw.githubusercontent.com/Luximus123/KatHub/refs/heads/main/KatHub.lua"
 			url = string.gsub(url, "/KatHub/[0-9a-f]+/KatHub%.lua", "/KatHub/refs/heads/main/KatHub.lua")
+			pcall(function()
+				local raw = game:HttpGet("https://api.github.com/repos/Luximus123/KatHub/commits/main?t=" .. tostring(os.time()))
+				local sha = string.match(raw, '"sha"%s*:%s*"(%x+)"')
+				if sha and #sha >= 7 then
+					url = "https://raw.githubusercontent.com/Luximus123/KatHub/" .. sha .. "/KatHub.lua"
+				end
+			end)
 			card(msg.id, COLORS.help, LocalPlayer.Name, "Updating KatHub (was " .. SCRIPT_VERSION .. ")...")
 			task.wait(1)
 			task.spawn(function()
