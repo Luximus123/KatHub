@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.57.1 (bot token fix)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.58 (alerts via bot)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6191,7 +6191,8 @@ local function buildWebhook()
 	end)
 	local queue: { any } = {}
 	local function send(embed: any)
-		if webhookUrl == "" or not string.find(webhookUrl, "^https://") then return end
+		local botReady = Builtin.botCanPost and Builtin.botCanPost()
+		if not botReady and (webhookUrl == "" or not string.find(webhookUrl, "^https://")) then return end
 		embed.footer = embed.footer or { text = "KatHub - " .. LocalPlayer.Name }
 		embed.timestamp = DateTime.now():ToIsoDate()
 		table.insert(queue, embed)
@@ -6200,7 +6201,12 @@ local function buildWebhook()
 	task.spawn(function()
 		while State.alive ~= false do
 			local embed = table.remove(queue, 1)
-			if embed then
+			if embed and Builtin.botCanPost and Builtin.botCanPost() and Builtin.botPost(embed) then
+				print("[DagonHub][Webhook] Sent via bot: " .. tostring(embed.title))
+				task.wait(0.5)
+			elseif embed and (webhookUrl == "" or not string.find(webhookUrl, "^https://")) then
+				warn("[DagonHub][Webhook] Bot couldn't send and no webhook URL is set: " .. tostring(embed.title))
+			elseif embed then
 				if type(requestFn) ~= "function" then
 					warn("[DagonHub][Webhook] Your executor has no request() function - can't send webhooks")
 					table.clear(queue)
@@ -6268,7 +6274,7 @@ local function buildWebhook()
 	local testRow = buttonRow()
 	local testB = createButton(testRow, "Send test message", false, UDim2.fromScale(1, 0))
 	track(testB.MouseButton1Click:Connect(function()
-		if webhookUrl == "" then setStatus("Paste a webhook URL first") return end
+		if webhookUrl == "" and not (Builtin.botCanPost and Builtin.botCanPost()) then setStatus("Paste a webhook URL first") return end
 		send({ title = "Test message", description = "KatHub webhook works!", color = 0x5865F2 })
 		setStatus("Webhook test queued")
 	end))
@@ -6592,6 +6598,16 @@ Builtin.buildDiscordBot = function()
 		pcall(function() decoded = Http:JSONDecode(res.Body) end)
 		return tonumber(res.StatusCode), decoded
 	end
+	cfg.alerts = true
+	Builtin.botCanPost = function(): boolean
+		return cfg.alerts and cfg.token ~= "" and cfg.channel ~= "" and type(requestFn) == "function"
+	end
+	Builtin.botPost = function(embed: any): boolean
+		local code = api("POST", "/channels/" .. cfg.channel .. "/messages", { embeds = { embed } })
+		if code and code < 300 then return true end
+		warn("[DagonHub][Bot] Couldn't post alert (HTTP " .. tostring(code) .. ") - falling back to the webhook")
+		return false
+	end
 	local function reply(msgId: string, text: string)
 		api("POST", "/channels/" .. cfg.channel .. "/messages", {
 			content = text,
@@ -6707,6 +6723,9 @@ Builtin.buildDiscordBot = function()
 	end)
 	createToggle("Discord commands", "Answer !tickets / !tickets <name> / !online in that channel", true, function(on)
 		cfg.on = on
+	end)
+	createToggle("Send alerts through the bot", "Ticket / Castle / Dagon / raid messages are posted by your bot in that channel instead of the webhook", true, function(on)
+		cfg.alerts = on
 	end)
 end
 buildWebhook()
