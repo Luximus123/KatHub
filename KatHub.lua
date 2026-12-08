@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.63 (world boss repeat)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.63.1 (repeat tidy)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6159,15 +6159,23 @@ Builtin.buildWorldBoss = function()
 				if name == "WorldBossSync" and type(data) == "table" then
 					wb.inFight = data.inFight == true
 					if data.repeatOn ~= nil then wb.repeatOn = data.repeatOn == true end
-					if n <= 4 then
-						local copy = {}
-						for k, v in data do if k ~= "shop" then copy[k] = v end end
-						local ok, j = pcall(function() return Http:JSONEncode(copy) end)
-						print("[DagonHub][WorldBoss] Sync: " .. string.sub(ok and j or "?", 1, 1500))
+					local copy = {}
+					for k, v in data do
+						if k ~= "shop" and k ~= "quests" and k ~= "kills" and k ~= "globalKills" and k ~= "medals" then copy[k] = v end
+					end
+					local ok, j = pcall(function() return Http:JSONEncode(copy) end)
+					j = ok and j or "?"
+					if j ~= wb.lastSyncText then
+						wb.lastSyncText = j
+						print("[DagonHub][WorldBoss] Sync: " .. string.sub(j, 1, 1200))
 					end
 				elseif name == "WorldBossNotify" then
 					wb.lastNotify = tostring(data)
 					wb.notifyAt = os.clock()
+					local up = string.upper(wb.lastNotify)
+					if string.find(up, "KILLED", 1, true) or string.find(up, "DAMAGE TO KILL", 1, true) then
+						wb.lastFightAt = os.clock()
+					end
 					print("[DagonHub][WorldBoss] " .. wb.lastNotify)
 				end
 			end))
@@ -6194,6 +6202,9 @@ Builtin.buildWorldBoss = function()
 	end
 	local function ensureRepeat(): boolean
 		if wb.repeatOn then return true end
+		fire("repeat", true) -- what the window's Repeat button sends
+		task.wait(1)
+		if wb.repeatOn then print("[DagonHub][WorldBoss] Repeat turned on") return true end
 		for _, d in PlayerGui:GetDescendants() do
 			if d:IsA("GuiButton") and d:FindFirstAncestorWhichIsA("ScreenGui") ~= nil then
 				local label = string.upper(d.Name .. " " .. (getText(d) or ""))
@@ -6203,7 +6214,8 @@ Builtin.buildWorldBoss = function()
 					if string.find(string.upper(p.Name), "WORLDBOSS", 1, true) or string.find(string.upper(p.Name), "WB", 1, true) then inBossUi = true break end
 					p = p.Parent
 				end
-				if inBossUi and string.find(label, "REPEAT", 1, true) then
+				if inBossUi and string.find(label, "REPEAT", 1, true) and not string.find(label, "STOP", 1, true)
+					and not string.find(string.upper(d:GetFullName()), "STOP", 1, true) then
 					print("[DagonHub][WorldBoss] Pressing Repeat: " .. d:GetFullName())
 					clickAnywhere(d)
 					task.wait(1)
@@ -6226,11 +6238,15 @@ Builtin.buildWorldBoss = function()
 	task.spawn(function()
 		while State.alive do
 			task.wait(if wb.fast then 0.05 else 0.3)
-			if wb.on and wb.useRepeat and action and not repeatTried then
+			if wb.on and wb.useRepeat and action and not wb.repeatOn
+				and (not repeatTried or os.clock() - (wb.repeatTriedAt or 0) > 60) then
 				repeatTried = true
+				wb.repeatTriedAt = os.clock()
 				ensureRepeat()
 			end
-			if wb.on and wb.repeatOn and wb.inFight then wb.nextTry = os.clock() + 1 end
+			if wb.on and wb.repeatOn and (wb.inFight or os.clock() - (wb.lastFightAt or -math.huge) < 8) then
+				wb.nextTry = math.max(wb.nextTry, os.clock() + 1)
+			end
 			if wb.on and action and os.clock() >= wb.nextTry and not wb.inFight
 				and not State.raidActive and not (State.phase == "Fighting" and not State.fishOnly) then
 				local sentAt = os.clock()
@@ -6241,7 +6257,9 @@ Builtin.buildWorldBoss = function()
 				local deadline = os.clock() + 4
 				while os.clock() < deadline and wb.notifyAt < sentAt and not wb.inFight do task.wait(0.05) end
 				local msg = if wb.notifyAt >= sentAt then string.upper(wb.lastNotify) else ""
-				if string.find(msg, "KILL", 1, true) or wb.inFight then
+				if string.find(msg, "REPEAT IS ALREADY", 1, true) then
+					wb.nextTry = os.clock() + 8 -- the game's repeat has it
+				elseif string.find(msg, "KILL", 1, true) or wb.inFight then
 					if wb.fast and syncInBattle then
 						pcall(function() (syncInBattle :: RemoteEvent):FireServer(false) end)
 					end
