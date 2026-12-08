@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.62 (fast world boss)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.62.1 (world boss retry)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6214,7 +6214,8 @@ Builtin.buildWorldBoss = function()
 					wb.nextTry = os.clock() + (if wb.fast then 0.1 else 0.5)
 				else
 					local cd = cooldownFrom(msg)
-					wb.nextTry = os.clock() + (if cd then math.clamp(cd + 3, 10, 3700) else 30)
+					wb.nextTry = os.clock() + (if cd then math.clamp(cd + 3, 10, 3700) elseif msg == "" then 1 else 30)
+					if msg ~= "" and not cd then print("[DagonHub][WorldBoss] Not available: " .. msg) end
 					if cd then print(("[DagonHub][WorldBoss] On cooldown - trying again in %ds"):format(cd + 3)) end
 				end
 			end
