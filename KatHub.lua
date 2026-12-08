@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.71 (low PC mode)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.72 (HUD over black screen)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -4014,6 +4014,15 @@ local function setHidePlayers(on: boolean)
 		print("[DagonHub] Other players and pets visible again")
 	end
 end
+local blackoutGui = create("ScreenGui", {
+	Name = "KatHubBlackout",
+	DisplayOrder = -1000,
+	IgnoreGuiInset = true,
+	ResetOnSpawn = false,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	Parent = screenGui.Parent,
+}) :: ScreenGui
+track(screenGui.Destroying:Connect(function() blackoutGui:Destroy() end))
 local blackout = create("Frame", {
 	Name = "Blackout",
 	Size = UDim2.fromScale(1, 1),
@@ -4021,7 +4030,7 @@ local blackout = create("Frame", {
 	BorderSizePixel = 0,
 	ZIndex = 0,
 	Visible = false,
-	Parent = screenGui,
+	Parent = blackoutGui,
 }, {
 	text({
 		Text = "Black screen on - farming keeps running",
@@ -6518,6 +6527,57 @@ Builtin.buildWorldBoss = function()
 	end)
 end
 Builtin.buildPopupCloser = function()
+	local closeExp = true
+	local lastExp = 0
+	local EXP_WORDS = { "COMPLETE", "RETURNED", "REWARD", "LOOT", "FINISHED" }
+	local BUTTON_PRIORITY = { "CLAIMALL", "CLAIM", "COLLECT", "OK", "CONTINUE", "AWESOME", "NICE", "CLOSE", "X" }
+	task.spawn(function()
+		while State.alive do
+			task.wait(1.5)
+			if closeExp and os.clock() - lastExp > 3 then
+				for _, sg in PlayerGui:GetChildren() do
+					if sg:IsA("ScreenGui") and sg.Enabled and sg.Name ~= GUI_NAME then
+						local hasExp, hasDone = false, false
+						for _, d in sg:GetDescendants() do
+							if d:IsA("TextLabel") and isOnScreen(d) then
+								local t = normalize(d.Text)
+								if string.find(t, "EXPEDITION", 1, true) then hasExp = true end
+								for _, w in EXP_WORDS do
+									if string.find(t, w, 1, true) then hasDone = true end
+								end
+							end
+						end
+						if hasExp and hasDone then
+							local best, bestRank = nil, math.huge
+							for _, d in sg:GetDescendants() do
+								if d:IsA("GuiButton") and isOnScreen(d) then
+									local label = normalize((getText(d) or "") .. " ")
+									local name = normalize(d.Name)
+									for rank, key in BUTTON_PRIORITY do
+										if rank < bestRank and (label == key or string.find(label, key, 1, true) and #key > 2
+											or string.find(name, key, 1, true) and #key > 2 or (key == "X" and (label == "X" or name == "X"))) then
+											best, bestRank = d, rank
+										end
+									end
+								end
+							end
+							if best then
+								clickAnywhere(best :: GuiObject)
+								print(("[DagonHub] Expedition rewards: pressed %s (%s)"):format((best :: Instance):GetFullName(), tostring(getText(best :: Instance))))
+							else
+								print("[DagonHub] Expedition rewards window found but no button to press: " .. sg.Name)
+							end
+							lastExp = os.clock()
+						end
+					end
+				end
+			end
+		end
+	end)
+	content = miscPage
+	createToggle("Auto close expedition rewards", "Presses Claim / OK on the expedition rewards window when an expedition comes back", true, function(on)
+		closeExp = on
+	end)
 	local closeIt = true
 	content = miscPage
 	createToggle("Auto close World Boss popup", "Closes the World Boss window when it pops up while Master Farm or Auto raids is on", true, function(on)
