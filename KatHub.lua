@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.56 (server type log)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.57 (discord commands)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5004,34 +5004,54 @@ local function buildConfigTab()
 		local g = type(env4.getgenv) == "function" and env4.getgenv() or {}
 		local autoRun = g.KatHubAutoRun == true
 		g.KatHubAutoRun = nil
-		local isPrivate = game.PrivateServerId ~= ""
-		print(("[DagonHub] Server type: PrivateServerId=%q owner=%s autoRun=%s"):format(
-			game.PrivateServerId, tostring(game.PrivateServerOwnerId), tostring(autoRun)))
-		if autoRun and not isPrivate then
-			task.spawn(function()
-				task.wait(3)
-				if not State.privateOnly then return end
-				warn("[DagonHub] Auto-joined a PUBLIC server - stopping and leaving (private servers only)")
-				if Builtin.webhookSend then
-					Builtin.webhookSend({ title = "Left a public server", color = 0xE74C3C,
-						description = LocalPlayer.Name .. " was moved into a public server after a reset/update and left it." })
+		local serverLine = infoLine("This server")
+		serverLine.Text = "checking..."
+		Builtin.strangersInServer = function(): { string }
+			local allowed: { [string]: boolean } = {}
+			local list = "Celxrix, lxvjae, thisgameismudd"
+			pcall(function()
+				if type(env4.isfile) == "function" and env4.isfile("DagonHub/allowed_players.txt") then
+					list = list .. "," .. env4.readfile("DagonHub/allowed_players.txt")
+				elseif type(env4.writefile) == "function" then
+					env4.writefile("DagonHub/allowed_players.txt", "Celxrix, lxvjae, thisgameismudd")
 				end
-				State.farmEnabled = false
-				State.raidsEnabled = false
-				for i = 10, 1, -1 do
-					setStatus(("Public server - leaving in %ds (turn off 'Private servers only' to stay)"):format(i))
-					task.wait(1)
-					if not State.privateOnly or not State.alive then setStatus("Staying in this public server") return end
-				end
-				task.wait(1)
-				LocalPlayer:Kick("KatHub: you were moved into a public server while AFK, so it left. Rejoin your private server.")
-				task.wait(2)
-				pcall(function() game:Shutdown() end)
 			end)
+			for name in string.gmatch(list, "[^,%s]+") do allowed[string.lower(name)] = true end
+			allowed[string.lower(LocalPlayer.Name)] = true
+			local out = {}
+			for _, plr in Players:GetPlayers() do
+				if not allowed[string.lower(plr.Name)] then table.insert(out, plr.Name) end
+			end
+			return out
 		end
+		task.spawn(function()
+			task.wait(8)
+			local strangers = Builtin.strangersInServer()
+			local isPublic = #strangers > 0
+			serverLine.Text = if isPublic then ("public (%d others)"):format(#strangers) else "private (only your accounts)"
+			print(("[DagonHub] Server check: %d other players%s autoRun=%s"):format(#strangers,
+				#strangers > 0 and (" (" .. table.concat(strangers, ", ", 1, math.min(#strangers, 5)) .. ")") or "",
+				tostring(autoRun)))
+			if not (autoRun and isPublic) then return end
+			if not State.privateOnly then return end
+			warn("[DagonHub] Auto-joined a PUBLIC server - stopping and leaving (private servers only)")
+			if Builtin.webhookSend then
+				Builtin.webhookSend({ title = "Left a public server", color = 0xE74C3C,
+					description = LocalPlayer.Name .. " was moved into a public server after a reset/update and left it." })
+			end
+			State.farmEnabled = false
+			State.raidsEnabled = false
+			for i = 10, 1, -1 do
+				setStatus(("Public server - leaving in %ds (turn off 'Private servers only' to stay)"):format(i))
+				task.wait(1)
+				if not State.privateOnly or not State.alive then setStatus("Staying in this public server") return end
+			end
+			task.wait(1)
+			LocalPlayer:Kick("KatHub: you were moved into a public server while AFK, so it left. Rejoin your private server.")
+			task.wait(2)
+			pcall(function() game:Shutdown() end)
+		end)
 	end
-	infoLine("This server").Text = if game.PrivateServerId == "" then "public"
-		elseif game.PrivateServerOwnerId == 0 then "temporary (reserved)" else "private"
 	infoLine("Re-run support").Text = queue and "yes" or "no"
 	queueRerun()
 	sectionHeader("Boats")
@@ -6467,7 +6487,226 @@ local function buildWebhook()
 		})
 	end)
 end
+Builtin.buildDiscordBot = function()
+	local env = getfenv() :: any
+	local Http = game:GetService("HttpService")
+	local requestFn = env.request or env.http_request
+		or (type(env.syn) == "table" and env.syn.request)
+		or (type(env.http) == "table" and env.http.request)
+	local function readF(path: string, default: string): string
+		local out = default
+		pcall(function()
+			if type(env.isfile) == "function" and env.isfile(path) then out = string.gsub(env.readfile(path), "%s", "") end
+		end)
+		return out
+	end
+	local function writeF(path: string, text: string)
+		pcall(function()
+			if type(env.isfolder) == "function" and not env.isfolder("DagonHub") then env.makefolder("DagonHub") end
+			env.writefile(path, text)
+		end)
+	end
+	local function commas(n: number): string
+		local str = tostring(math.floor(n))
+		local out = string.reverse((string.gsub(string.reverse(str), "(%d%d%d)", "%1,")))
+		return (string.gsub(out, "^,", ""))
+	end
+	local cfg = {
+		token = readF("DagonHub/bot_token.txt", ""),
+		channel = readF("DagonHub/bot_channel.txt", "1579707894545518704"),
+		on = true,
+	}
+	local itemData: any = nil
+	local loggedItems = false
+	local function findTickets(v: any, depth: number): number?
+		if type(v) ~= "table" or depth > 6 then return nil end
+		for k, x in v do
+			if type(k) == "string" and normalize(k) == "INSTANTTICKET" then
+				if type(x) == "number" then return x end
+				if type(x) == "table" then
+					for _, f in { "count", "amount", "qty", "quantity", "owned", "value", "n" } do
+						if type(x[f]) == "number" then return x[f] end
+					end
+				end
+			end
+		end
+		local idText = ""
+		for _, f in { "name", "id", "itemId", "item", "Name", "Id" } do
+			if type(v[f]) == "string" then idText ..= v[f] end
+		end
+		if idText ~= "" and normalize(idText) == "INSTANTTICKET" then
+			for _, f in { "count", "amount", "qty", "quantity", "owned", "value", "n", "Count", "Amount" } do
+				if type(v[f]) == "number" then return v[f] end
+			end
+		end
+		for _, x in v do
+			if type(x) == "table" then
+				local r = findTickets(x, depth + 1)
+				if r then return r end
+			end
+		end
+		return nil
+	end
+	pcall(function()
+		local syncItems = findRemoteIn(ReplicatedStorage, "SyncItems")
+		if syncItems and syncItems:IsA("RemoteEvent") then
+			track((syncItems :: RemoteEvent).OnClientEvent:Connect(function(...)
+				local args = table.pack(...)
+				itemData = args
+				if not loggedItems then
+					loggedItems = true
+					local ok, j = pcall(function() return Http:JSONEncode(args[1]) end)
+					print("[DagonHub][Bot] SyncItems: " .. string.sub(ok and j or tostring(args[1]), 1, 1500))
+					print("[DagonHub][Bot] Instant Tickets found: " .. tostring(findTickets(args, 0)))
+				end
+			end))
+		end
+	end)
+	local function requestItems()
+		pcall(function()
+			local r = findRemoteIn(ReplicatedStorage, "RequestItemSync")
+			if r and r:IsA("RemoteEvent") then (r :: RemoteEvent):FireServer()
+			elseif r and r:IsA("RemoteFunction") then
+				local res = (r :: RemoteFunction):InvokeServer()
+				if type(res) == "table" then itemData = { res, n = 1 } end
+			end
+		end)
+	end
+	task.delay(5, requestItems)
+	local gained = 0
+	local prevOnDrop = Builtin.onDrop
+	Builtin.onDrop = function(name: string, amount: number)
+		if prevOnDrop then pcall(prevOnDrop, name, amount) end
+		if string.find(normalize(name), "INSTANTTICKET", 1, true) then gained += amount end
+	end
+	local function api(method: string, path: string, body: any?): (number?, any)
+		if type(requestFn) ~= "function" or cfg.token == "" then return nil, nil end
+		local ok, res = pcall(requestFn, {
+			Url = "https://discord.com/api/v10" .. path,
+			Method = method,
+			Headers = { ["Authorization"] = "Bot " .. cfg.token, ["Content-Type"] = "application/json" },
+			Body = body and Http:JSONEncode(body) or nil,
+		})
+		if not ok or type(res) ~= "table" then return nil, nil end
+		local decoded = nil
+		pcall(function() decoded = Http:JSONDecode(res.Body) end)
+		return tonumber(res.StatusCode), decoded
+	end
+	local function reply(msgId: string, text: string)
+		api("POST", "/channels/" .. cfg.channel .. "/messages", {
+			content = text,
+			message_reference = { message_id = msgId, fail_if_not_exists = false },
+			allowed_mentions = { parse = {} },
+		})
+	end
+	local function newer(a: string, b: string): boolean
+		if #a ~= #b then return #a > #b end
+		return a > b
+	end
+	local function handle(msg: any)
+		if type(msg) ~= "table" or type(msg.content) ~= "string" then return end
+		if type(msg.author) == "table" and msg.author.bot then return end
+		local text = string.lower(string.gsub(msg.content, "^%s+", ""))
+		local cmd, arg = string.match(text, "^!(%a+)%s*(%S*)")
+		if not cmd then return end
+		local me = string.lower(LocalPlayer.Name)
+		local forMe = arg == "" or arg == "all" or string.sub(me, 1, #arg) == arg
+		if not forMe then return end
+		if cmd == "tickets" or cmd == "ticket" then
+			requestItems()
+			task.wait(2.5)
+			local n = itemData and findTickets(itemData, 0)
+			if n then
+				reply(msg.id, ("**%s**: %s Instant Tickets (+%d this session)"):format(LocalPlayer.Name, commas(n), gained))
+			else
+				reply(msg.id, ("**%s**: couldn't read the total yet (+%d Instant Tickets this session)"):format(LocalPlayer.Name, gained))
+			end
+		elseif cmd == "online" or cmd == "status" then
+			local strangers = Builtin.strangersInServer and Builtin.strangersInServer() or {}
+			reply(msg.id, ("**%s** is in - %s server, farm %s"):format(LocalPlayer.Name,
+				#strangers > 0 and "public" or "private", State.farmEnabled and "on" or "off"))
+		end
+	end
+	task.spawn(function()
+		local lastId: string? = nil
+		task.wait(3 + (#LocalPlayer.Name % 5))
+		while State.alive ~= false do
+			if cfg.on and cfg.token ~= "" and cfg.channel ~= "" then
+				local path = "/channels/" .. cfg.channel .. "/messages?limit=" .. (lastId and ("20&after=" .. lastId) or "1")
+				local code, data = api("GET", path)
+				if code == 200 and type(data) == "table" then
+					local batch = {}
+					for _, m in data do
+						if type(m) == "table" and type(m.id) == "string" then table.insert(batch, m) end
+					end
+					table.sort(batch, function(x, y) return newer(y.id, x.id) end)
+					for _, m in batch do
+						if lastId then task.spawn(handle, m) end
+						if not lastId or newer(m.id, lastId) then lastId = m.id end
+					end
+					lastId = lastId or "0"
+				elseif code == 429 and type(data) == "table" then
+					task.wait(tonumber(data.retry_after) or 5)
+				elseif code == 401 or code == 403 then
+					warn("[DagonHub][Bot] Discord said " .. tostring(code) .. " - check the bot token, Message Content Intent and channel permissions")
+					task.wait(60)
+				end
+			end
+			task.wait(8)
+		end
+	end)
+	content = configPage
+	sectionHeader("Discord commands")
+	local function box(placeholder: string, value: string, hint: string, onSave: (string) -> ())
+		local row = create("Frame", {
+			Size = UDim2.new(1, 0, 0, 26),
+			BackgroundColor3 = Theme.Row,
+			LayoutOrder = nextOrder(),
+			Parent = content,
+		}, { corner(4) })
+		local tb = create("TextBox", {
+			Text = value,
+			PlaceholderText = placeholder,
+			PlaceholderColor3 = Theme.Dim,
+			Font = FONT,
+			TextSize = 11,
+			TextColor3 = Theme.Text,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			ClearTextOnFocus = false,
+			BackgroundTransparency = 1,
+			Position = UDim2.fromOffset(10, 0),
+			Size = UDim2.new(1, -20, 1, 0),
+			Parent = row,
+		}) :: TextBox
+		withHint(tb, hint)
+		track(tb.FocusLost:Connect(function()
+			local v = string.gsub(tb.Text, "%s", "")
+			onSave(v)
+			if placeholder ~= "bot token" then tb.Text = v end
+		end))
+		return tb
+	end
+	local tokenBox = box("bot token", "", "Discord Developer Portal > your app > Bot > Reset Token. Saved on this PC only", function(v)
+		if v == "" then return end
+		cfg.token = v
+		writeF("DagonHub/bot_token.txt", v)
+	end)
+	tokenBox.PlaceholderText = if cfg.token ~= "" then "bot token saved (paste to replace)" else "paste bot token"
+	track(tokenBox.FocusLost:Connect(function()
+		tokenBox.Text = ""
+		tokenBox.PlaceholderText = if cfg.token ~= "" then "bot token saved (paste to replace)" else "paste bot token"
+	end))
+	box("channel id", cfg.channel, "Right-click the channel > Copy Channel ID (Developer Mode on)", function(v)
+		cfg.channel = v
+		writeF("DagonHub/bot_channel.txt", v)
+	end)
+	createToggle("Discord commands", "Answer !tickets / !tickets <name> / !online in that channel", true, function(on)
+		cfg.on = on
+	end)
+end
 buildWebhook()
+Builtin.buildDiscordBot()
 buildConfigTab()
 selectTab(1)
 local scanning = false
