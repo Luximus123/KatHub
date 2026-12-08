@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.62.1 (world boss retry)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.63 (world boss repeat)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6158,6 +6158,7 @@ Builtin.buildWorldBoss = function()
 				n += 1
 				if name == "WorldBossSync" and type(data) == "table" then
 					wb.inFight = data.inFight == true
+					if data.repeatOn ~= nil then wb.repeatOn = data.repeatOn == true end
 					if n <= 4 then
 						local copy = {}
 						for k, v in data do if k ~= "shop" then copy[k] = v end end
@@ -6184,9 +6185,52 @@ Builtin.buildWorldBoss = function()
 		end
 		return if total > 0 then total else nil
 	end
+	local function fire(...)
+		local args = table.pack(...)
+		pcall(function()
+			if action:IsA("RemoteEvent") then (action :: RemoteEvent):FireServer(table.unpack(args, 1, args.n))
+			else (action :: RemoteFunction):InvokeServer(table.unpack(args, 1, args.n)) end
+		end)
+	end
+	local function ensureRepeat(): boolean
+		if wb.repeatOn then return true end
+		for _, d in PlayerGui:GetDescendants() do
+			if d:IsA("GuiButton") and d:FindFirstAncestorWhichIsA("ScreenGui") ~= nil then
+				local label = string.upper(d.Name .. " " .. (getText(d) or ""))
+				local inBossUi = false
+				local p = d.Parent
+				while p and p ~= PlayerGui do
+					if string.find(string.upper(p.Name), "WORLDBOSS", 1, true) or string.find(string.upper(p.Name), "WB", 1, true) then inBossUi = true break end
+					p = p.Parent
+				end
+				if inBossUi and string.find(label, "REPEAT", 1, true) then
+					print("[DagonHub][WorldBoss] Pressing Repeat: " .. d:GetFullName())
+					clickAnywhere(d)
+					task.wait(1)
+					if wb.repeatOn then return true end
+				end
+			end
+		end
+		for _, try in { { "repeat", true }, { "setRepeat", true }, { "toggleRepeat" }, { "repeat" } } do
+			fire(table.unpack(try))
+			task.wait(1)
+			if wb.repeatOn then
+				print("[DagonHub][WorldBoss] Repeat turned on with WorldBossAction(" .. tostring(try[1]) .. ", " .. tostring(try[2]) .. ")")
+				return true
+			end
+		end
+		print("[DagonHub][WorldBoss] Couldn't turn the game's Repeat on - using KatHub's own loop")
+		return false
+	end
+	local repeatTried = false
 	task.spawn(function()
 		while State.alive do
 			task.wait(if wb.fast then 0.05 else 0.3)
+			if wb.on and wb.useRepeat and action and not repeatTried then
+				repeatTried = true
+				ensureRepeat()
+			end
+			if wb.on and wb.repeatOn and wb.inFight then wb.nextTry = os.clock() + 1 end
 			if wb.on and action and os.clock() >= wb.nextTry and not wb.inFight
 				and not State.raidActive and not (State.phase == "Fighting" and not State.fishOnly) then
 				local sentAt = os.clock()
@@ -6226,6 +6270,11 @@ Builtin.buildWorldBoss = function()
 		wb.on = on
 		wb.nextTry = 0
 		if on and not action then setStatus("World boss remote not found") end
+	end)
+	wb.useRepeat = true
+	createToggle("Use the game's Repeat", "Turns on the World Boss Repeat before the first fight so the game chains the fights itself", true, function(on)
+		wb.useRepeat = on
+		repeatTried = false
 	end)
 	createToggle("Fast world boss fights", "Skips the battle view and starts the next fight the moment one ends", true, function(on)
 		wb.fast = on
