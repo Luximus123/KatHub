@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.67.1 (dagon cleanup)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.68 (!help)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6984,7 +6984,7 @@ Builtin.buildDiscordBot = function()
 		if not cmd then return end
 		local me = string.lower(LocalPlayer.Name)
 		local forMe = arg == "" or arg == "all" or string.sub(me, 1, #arg) == arg
-		if not forMe then return end
+		if not forMe and cmd ~= "help" and cmd ~= "commands" then return end
 		if cmd == "tickets" or cmd == "ticket" then
 			requestItems()
 			task.wait(2.5)
@@ -6994,6 +6994,26 @@ Builtin.buildDiscordBot = function()
 			else
 				reply(msg.id, ("**%s**: couldn't read the total yet (+%d Instant Tickets this session)"):format(LocalPlayer.Name, gained))
 			end
+		elseif cmd == "help" or cmd == "commands" then
+			local strangers = {}
+			if Builtin.strangersInServer then
+				for _, n in Builtin.strangersInServer() do strangers[string.lower(n)] = true end
+			end
+			local mine = {}
+			for _, plr in Players:GetPlayers() do
+				if not strangers[string.lower(plr.Name)] then table.insert(mine, string.lower(plr.Name)) end
+			end
+			table.sort(mine)
+			if mine[1] ~= string.lower(LocalPlayer.Name) then return end
+			reply(msg.id, table.concat({
+				"**KatHub commands**",
+				"`!tickets` - every account replies with its Instant Tickets",
+				"`!tickets <name>` - just that account (start of the name is enough: `!tickets lxv`)",
+				"`!online` - every account in the game: server type + farm on/off",
+				"`!online <name>` - just that account",
+				"`!help` - this list",
+				"Also works: `!ticket`, `!status`, `!commands`, `all` instead of a name. Replies take up to ~10 s.",
+			}, "\n"))
 		elseif cmd == "online" or cmd == "status" then
 			local strangers = Builtin.strangersInServer and Builtin.strangersInServer() or {}
 			reply(msg.id, ("**%s** is in - %s server, farm %s"):format(LocalPlayer.Name,
