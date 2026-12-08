@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.63.3 (quest dump)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.63.4 (quest + trial dump)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6165,7 +6165,7 @@ task.spawn(function()
 			end
 		end)
 	end
-	for _, name in { "SyncQuests", "SyncPeriodicQuests", "EvoQuestSync" } do
+	for _, name in { "SyncQuests", "SyncPeriodicQuests", "EvoQuestSync", "TrialSync" } do
 		local r = findRemoteIn(ReplicatedStorage, name)
 		if r and r:IsA("RemoteEvent") then
 			track((r :: RemoteEvent).OnClientEvent:Connect(function(...)
