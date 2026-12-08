@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.64 (world boss)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.64.1 (dagon data scan)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5889,6 +5889,38 @@ Builtin.buildTeleportTab = function()
 				table.sort(names)
 				add(table.concat(names, ", "))
 			end
+			add("\n-- Sea boss data modules")
+			local function ser(v: any, depth: number, seen: { [any]: boolean }): string
+				local t = typeof(v)
+				if t == "string" then return string.format("%q", v) end
+				if t ~= "table" then return tostring(v) end
+				if depth > 7 then return "{...}" end
+				if seen[v] then return "{cycle}" end
+				seen[v] = true
+				local parts = {}
+				local count = 0
+				for k, x in v do
+					count += 1
+					if count > 200 then table.insert(parts, "...") break end
+					table.insert(parts, tostring(k) .. "=" .. ser(x, depth + 1, seen))
+				end
+				seen[v] = nil
+				return "{" .. table.concat(parts, ", ") .. "}"
+			end
+			local moduleNames = {}
+			for _, m in game:GetService("ReplicatedStorage"):GetDescendants() do
+				if m:IsA("ModuleScript") then
+					local u = string.upper(m.Name)
+					table.insert(moduleNames, m.Name)
+					if string.find(u, "SEABOSS", 1, true) or string.find(u, "DAGON", 1, true)
+						or string.find(u, "SEA_BOSS", 1, true) or (string.find(u, "SEA", 1, true) and string.find(u, "BOSS", 1, true)) then
+						local ok, data = pcall(require, m)
+						add(("%s:\n%s"):format(m:GetFullName(), string.sub(ok and ser(data, 0, {}) or ("require failed: " .. tostring(data)), 1, 20000)))
+					end
+				end
+			end
+			table.sort(moduleNames)
+			add("All data modules: " .. table.concat(moduleNames, ", "))
 			local path = "DagonHub/scan_" .. LocalPlayer.Name .. ".txt"
 			pcall(function() env.writefile(path, table.concat(out, "\n")) end)
 			print("[DagonHub] Game scan saved: " .. path .. " (" .. #out .. " lines)")
