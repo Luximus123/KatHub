@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.75.3 (rejoin in place)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.76 (instant commands)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -7090,6 +7090,7 @@ Builtin.buildDiscordBot = function()
 		on = true,
 	}
 	local itemData: any = nil
+	local itemDataAt = -math.huge
 	local loggedItems = false
 	local function findTickets(v: any, depth: number): number?
 		if type(v) ~= "table" or depth > 6 then return nil end
@@ -7126,6 +7127,7 @@ Builtin.buildDiscordBot = function()
 			track((syncItems :: RemoteEvent).OnClientEvent:Connect(function(...)
 				local args = table.pack(...)
 				itemData = args
+				itemDataAt = os.clock()
 				if not loggedItems then
 					loggedItems = true
 					local ok, j = pcall(function() return Http:JSONEncode(args[1]) end)
@@ -7141,7 +7143,7 @@ Builtin.buildDiscordBot = function()
 			if r and r:IsA("RemoteEvent") then (r :: RemoteEvent):FireServer()
 			elseif r and r:IsA("RemoteFunction") then
 				local res = (r :: RemoteFunction):InvokeServer()
-				if type(res) == "table" then itemData = { res, n = 1 } end
+				if type(res) == "table" then itemData = { res, n = 1 } itemDataAt = os.clock() end
 			end
 		end)
 	end
@@ -7458,8 +7460,12 @@ Builtin.buildDiscordBot = function()
 		end
 		if cmd == "tickets" or cmd == "ticket" then
 			if not isMe(words[1]) then return end
-			requestItems()
-			task.wait(2.5)
+			if os.clock() - itemDataAt > 20 then
+				local before = itemDataAt
+				requestItems()
+				local untilT = os.clock() + 2.5
+				while itemDataAt == before and os.clock() < untilT do task.wait(0.1) end
+			end
 			local n = itemData and findTickets(itemData, 0)
 			card(msg.id, COLORS.tickets, LocalPlayer.Name, nil, {
 				{ name = "Instant Tickets", value = n and ("**" .. commas(n) .. "**") or "couldn't read yet", inline = true },
@@ -7468,8 +7474,12 @@ Builtin.buildDiscordBot = function()
 		elseif cmd == "items" or cmd == "item" then
 			local query = words[1]
 			if not query or not isMe(words[2]) then return end
-			requestItems()
-			task.wait(2.5)
+			if os.clock() - itemDataAt > 20 then
+				local before = itemDataAt
+				requestItems()
+				local untilT = os.clock() + 2.5
+				while itemDataAt == before and os.clock() < untilT do task.wait(0.1) end
+			end
 			local data = itemData and itemData[1]
 			local lines = {}
 			if type(data) == "table" then
@@ -7742,35 +7752,138 @@ Builtin.buildDiscordBot = function()
 			pcall(function() game:Shutdown() end)
 		end
 	end
-	task.spawn(function()
-		local lastId: string? = nil
-		task.wait(3 + (#LocalPlayer.Name % 5))
-		while State.alive ~= false do
-			if cfg.token == "" then cfg.token = readF("DagonHub/bot_token.txt", "") end
-			if cfg.on and cfg.token ~= "" and cfg.channel ~= "" then
-				local path = "/channels/" .. cfg.channel .. "/messages?limit=" .. (lastId and ("20&after=" .. lastId) or "1")
-				local code, data = api("GET", path)
-				if code == 200 and type(data) == "table" then
-					local batch = {}
-					for _, m in data do
-						if type(m) == "table" and type(m.id) == "string" then table.insert(batch, m) end
+	local INBOX = "DagonHub/bot_inbox.json"
+	local function readInbox(): { any }
+		local ok, data = pcall(function() return Http:JSONDecode(env.readfile(INBOX)) end)
+		return if ok and type(data) == "table" then data else {}
+	end
+	local function addToInbox(m: any)
+		if type(m) ~= "table" or type(m.id) ~= "string" or type(m.content) ~= "string" then return end
+		if type(m.author) == "table" and m.author.bot then return end -- our own replies
+		if string.sub(m.content, 1, 1) ~= "!" then return end
+		local box = readInbox()
+		for _, x in box do if x.id == m.id then return end end
+		table.insert(box, { id = m.id, content = m.content,
+			author = { id = type(m.author) == "table" and tostring(m.author.id) or "", bot = type(m.author) == "table" and m.author.bot == true } })
+		while #box > 30 do table.remove(box, 1) end
+		pcall(function() env.writefile(INBOX, Http:JSONEncode(box)) end)
+	end
+	local function leaderNow(): boolean return myAccountsHere()[1] == string.lower(LocalPlayer.Name) end
+	local WS = env.WebSocket or (type(env.syn) == "table" and env.syn.websocket) or nil
+	local gw = { socket = nil :: any, seq = nil :: any, connected = false, beat = 0, lastAck = true }
+	local function gwClose()
+		if gw.socket then pcall(function() gw.socket:Close() end) end
+		gw.socket, gw.connected = nil, false
+	end
+	local function gwConnect()
+		if not (WS and type(WS.connect) == "function") or cfg.token == "" then return end
+		local ok, sock = pcall(WS.connect, "wss://gateway.discord.gg/?v=10&encoding=json")
+		if not ok or not sock then return end
+		gw.socket, gw.connected, gw.lastAck = sock, false, true
+		local function send(t: any) pcall(function() sock:Send(Http:JSONEncode(t)) end) end
+		sock.OnMessage:Connect(function(raw)
+			local okJ, p = pcall(function() return Http:JSONDecode(raw) end)
+			if not okJ or type(p) ~= "table" then return end
+			if p.s ~= nil then gw.seq = p.s end
+			if p.op == 10 then
+				local interval = (tonumber(p.d and p.d.heartbeat_interval) or 41250) / 1000
+				gw.beat += 1
+				local myBeat = gw.beat
+				task.spawn(function()
+					while gw.socket == sock and gw.beat == myBeat and State.alive ~= false do
+						task.wait(interval)
+						if gw.socket ~= sock then break end
+						if not gw.lastAck then gwClose() break end
+						gw.lastAck = false
+						send({ op = 1, d = gw.seq })
 					end
-					table.sort(batch, function(x, y) return newer(y.id, x.id) end)
-					for _, m in batch do
-						if lastId then task.spawn(handle, m) end
-						if not lastId or newer(m.id, lastId) then lastId = m.id end
-					end
-					lastId = lastId or "0"
-				elseif code == 429 and type(data) == "table" then
-					task.wait(tonumber(data.retry_after) or 5)
-				elseif code == 401 or code == 403 then
-					warn("[DagonHub][Bot] Discord said " .. tostring(code) .. " - check the bot token, Message Content Intent and channel permissions")
-					task.wait(60)
+				end)
+				send({ op = 2, d = { token = cfg.token, intents = 33280,
+					properties = { os = "windows", browser = "kathub", device = "kathub" } } })
+			elseif p.op == 11 then
+				gw.lastAck = true
+			elseif p.op == 1 then
+				send({ op = 1, d = gw.seq })
+			elseif p.op == 7 or p.op == 9 then
+				gwClose()
+			elseif p.op == 0 then
+				if p.t == "READY" then
+					gw.connected = true
+					print("[DagonHub][Bot] Live Discord connection - commands are instant")
+				elseif p.t == "MESSAGE_CREATE" and type(p.d) == "table" and tostring(p.d.channel_id) == cfg.channel then
+					addToInbox(p.d)
 				end
 			end
-			task.wait(8)
+		end)
+		pcall(function()
+			sock.OnClose:Connect(function()
+				if gw.socket == sock then gw.socket, gw.connected = nil, false end
+			end)
+		end)
+	end
+	task.spawn(function()
+		local lastId: string? = nil
+		local nextGateway = 0
+		task.wait(3)
+		while State.alive ~= false do
+			if cfg.token == "" then cfg.token = readF("DagonHub/bot_token.txt", "") end
+			local leader = cfg.on and cfg.token ~= "" and cfg.channel ~= "" and leaderNow()
+			if not leader then
+				if gw.socket then gwClose() end
+				lastId = nil
+				task.wait(2)
+			else
+				if not gw.socket and os.clock() >= nextGateway then
+					nextGateway = os.clock() + 30
+					gwConnect()
+				end
+				if gw.connected then
+					task.wait(1)
+				else
+					local path = "/channels/" .. cfg.channel .. "/messages?limit=" .. (if lastId then "20&after=" .. lastId else "1")
+					local code, data = api("GET", path)
+					if code == 200 and type(data) == "table" then
+						local batch = {}
+						for _, m in data do
+							if type(m) == "table" and type(m.id) == "string" then table.insert(batch, m) end
+						end
+						table.sort(batch, function(x, y) return newer(y.id, x.id) end)
+						for _, m in batch do
+							if lastId then addToInbox(m) end
+							if not lastId or newer(m.id, lastId) then lastId = m.id end
+						end
+						lastId = lastId or "0"
+					elseif code == 429 and type(data) == "table" then
+						task.wait(tonumber(data.retry_after) or 5)
+					elseif code == 401 or code == 403 then
+						warn("[DagonHub][Bot] Discord said " .. tostring(code) .. " - check the bot token, Message Content Intent and channel permissions")
+						task.wait(60)
+					end
+					task.wait(1.5)
+				end
+			end
+		end
+		gwClose()
+	end)
+	task.spawn(function()
+		local seen: string? = nil
+		for _, m in readInbox() do
+			if not seen or newer(m.id, seen) then seen = m.id end
+		end
+		seen = seen or "0"
+		while State.alive ~= false do
+			task.wait(0.4)
+			if cfg.on then
+				for _, m in readInbox() do
+					if newer(m.id, seen :: string) then
+						seen = m.id
+						task.spawn(handle, m)
+					end
+				end
+			end
 		end
 	end)
+	track(screenGui.Destroying:Connect(gwClose))
 	content = configPage
 	sectionHeader("Discord commands")
 	local function box(placeholder: string, value: string, hint: string, onSave: (string) -> ())
