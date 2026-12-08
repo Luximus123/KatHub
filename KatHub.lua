@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.77.2 (one copy on start)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.77.3 (expedition log fix)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6642,7 +6642,8 @@ Builtin.buildWorldBoss = function()
 		local nextOnce = 0
 		while State.alive do
 			task.wait(1)
-			local want = (wb.once and not wb.on and not wb.killedThisSpawn and meterFull()) or wb.onceNow
+			local want = (wb.once and not wb.on and not wb.killedThisSpawn and meterFull()
+				and (leavesIn() or 999) > 20) or wb.onceNow
 			if want and action and os.clock() >= nextOnce and not wb.inFight and not State.raidActive
 				and State.phase ~= "Fighting" then
 				if wb.synced and wb.repeatOn then fire("repeat") task.wait(1) end
@@ -6685,6 +6686,7 @@ end
 Builtin.buildPopupCloser = function()
 	local closeExp = true
 	local lastExp = 0
+	local expDumped = false
 	local EXP_WORDS = { "COMPLETE", "RETURNED", "REWARD", "LOOT", "FINISHED" }
 	local BUTTON_PRIORITY = { "CLAIMALL", "CLAIM", "COLLECT", "OK", "CONTINUE", "AWESOME", "NICE", "CLOSE", "X" }
 	task.spawn(function()
@@ -6720,10 +6722,20 @@ Builtin.buildPopupCloser = function()
 							if best then
 								clickAnywhere(best :: GuiObject)
 								print(("[DagonHub] Expedition rewards: pressed %s (%s)"):format((best :: Instance):GetFullName(), tostring(getText(best :: Instance))))
+								lastExp = os.clock()
 							else
-								print("[DagonHub] Expedition rewards window found but no button to press: " .. sg.Name)
+								if not expDumped then
+									expDumped = true
+									local bits = {}
+									for _, d in sg:GetDescendants() do
+										if (d:IsA("TextLabel") or d:IsA("GuiButton")) and isOnScreen(d) and #bits < 40 then
+											table.insert(bits, d.ClassName .. " " .. d.Name .. "=" .. tostring(getText(d)))
+										end
+									end
+									print("[DagonHub] Expedition window has no Claim/OK button (" .. sg.Name .. "): " .. table.concat(bits, " | "))
+								end
+								lastExp = os.clock() + 300
 							end
-							lastExp = os.clock()
 						end
 					end
 				end
