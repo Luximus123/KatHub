@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.77.4 (KatHub-not-running alert)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.78 (!floor)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -7265,6 +7265,22 @@ Builtin.buildDiscordBot = function()
 			allowed_mentions = { parse = {} },
 		})
 	end
+	local towerFloor: number? = nil
+	local towerFloorAt = 0
+	local floorAtStart: number? = nil
+	pcall(function()
+		local r = findRemoteIn(ReplicatedStorage, "SyncTowerFloor")
+		if r and r:IsA("RemoteEvent") then
+			track((r :: RemoteEvent).OnClientEvent:Connect(function(v)
+				local n = tonumber(v)
+				if n then
+					towerFloor = n
+					towerFloorAt = os.time()
+					floorAtStart = floorAtStart or n
+				end
+			end))
+		end
+	end)
 	local dagonsDone = 0
 	local startedAt = os.clock()
 	local lastDrops: { string } = {}
@@ -7519,7 +7535,7 @@ Builtin.buildDiscordBot = function()
 				{ name = "📊 Info", inline = false, value = table.concat({
 					"`!tickets` `!items <item>` `!top` - tickets / any item / biggest stacks",
 					"`!online` `!where` `!stats` `!today` `!version` - status, session, today",
-					"`!dagon` `!drops` `!castle` - Dagon tally, last drops, last Castle run",
+					"`!dagon` `!drops` `!castle` `!floor` - Dagon tally, last drops, last Castle run, Castle floor",
 					"`!worldboss status` `!raids status` `!compare` `!report` `!summary`",
 				}, "\n") },
 				{ name = "🎣 Farm", inline = false, value = table.concat({
@@ -8002,6 +8018,20 @@ Builtin.buildDiscordBot = function()
 				{ name = "Dagons", value = tostring(day.dagons), inline = true },
 				{ name = "Toji", value = tostring(day.toji), inline = true },
 				{ name = "World Boss fights", value = tostring(wbNow - day.wbStart), inline = true },
+			})
+		elseif cmd == "floor" or cmd == "tower" then
+			if not isMe(words[1]) then return end
+			if not towerFloor then
+				card(msg.id, COLORS.dagon, LocalPlayer.Name, "Haven't seen the Infinite Castle floor yet - it shows up once the tower moves a floor.")
+				return
+			end
+			local gainedF = towerFloor - (floorAtStart or towerFloor)
+			local up = math.max(1, os.clock() - startedAt)
+			card(msg.id, COLORS.dagon, LocalPlayer.Name .. " - Infinite Castle", nil, {
+				{ name = "Floor", value = "**" .. commas(towerFloor) .. "**", inline = true },
+				{ name = "This session", value = "+" .. commas(gainedF), inline = true },
+				{ name = "Per hour", value = commas(gainedF / up * 3600), inline = true },
+				{ name = "Updated", value = ago(towerFloorAt), inline = true },
 			})
 		elseif cmd == "castle" then
 			if not isMe(words[1]) then return end
