@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.76 (instant commands)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.77 (more commands)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -4191,10 +4191,16 @@ do
 	local capIndex = 2
 	local lowOn = false
 	local focused = true
+	local customCap: number? = nil
 	local function applyCap()
 		if type(envL.setfpscap) ~= "function" then return end
-		local cap = if not lowOn then 60 elseif focused then CAPS[capIndex] else 8
+		local cap = if not lowOn then 60 elseif focused then (customCap or CAPS[capIndex]) else 8
 		pcall(envL.setfpscap, cap)
+	end
+	Builtin.setFpsCap = function(n: number): boolean
+		customCap = math.clamp(math.floor(n), 5, 240)
+		applyCap()
+		return lowOn and type(envL.setfpscap) == "function"
 	end
 	track(UserInputService.WindowFocusReleased:Connect(function() focused = false applyCap() end))
 	track(UserInputService.WindowFocused:Connect(function() focused = true applyCap() end))
@@ -4214,6 +4220,7 @@ do
 	withHint(capB, "Frame cap while Low PC mode is on and the window is focused (click to change)")
 	track(capB.MouseButton1Click:Connect(function()
 		capIndex = capIndex % #CAPS + 1
+		customCap = nil
 		capB.Text = "FPS cap: " .. CAPS[capIndex]
 		applyCap()
 	end))
@@ -4667,6 +4674,7 @@ do
 		paint()
 		setStatus("Priority: " .. v .. " first")
 	end
+	Builtin.setPriority = choose
 	track(dagonB.MouseButton1Click:Connect(function() choose("Dagon") end))
 	track(raidB.MouseButton1Click:Connect(function() choose("Raids") end))
 	paint()
@@ -4840,6 +4848,10 @@ local function buildConfigTab()
 		if not canFiles() then return false end
 		ensureDir()
 		return (pcall(env.writefile, configPath(name), Http:JSONEncode(collect())))
+	end
+	Builtin.saveConfig = saveConfig
+	Builtin.setAutoload = function(name: string)
+		pcall(env.writefile, AUTOLOAD_PATH, name)
 	end
 	local function loadConfig(name: string): boolean
 		if not canFiles() then return false end
@@ -5676,6 +5688,18 @@ Builtin.buildTeleportTab = function()
 		end
 		rebuild()
 		save()
+		Builtin.raidOrder = function(): { string } return order end
+		Builtin.moveRaid = function(id: string, dir: string): boolean
+			local i = table.find(order, id)
+			if not i then return false end
+			local j = if dir == "up" then i - 1 elseif dir == "down" then i + 1 elseif dir == "top" then 1 else i
+			if j < 1 or j > #order or j == i then return true end
+			local item = table.remove(order, i)
+			table.insert(order, j, item)
+			save()
+			rebuild()
+			return true
+		end
 		content = configPage
 	end
 	sectionHeader("Game update")
@@ -6213,12 +6237,23 @@ Builtin.buildTeams = function()
 	end
 	content = combatPage
 	sectionHeader("Teams")
+	local painters = {}
+	Builtin.getTeams = function() return teams end
+	Builtin.setTeam = function(kind: string, n: number)
+		if teams[kind] == nil then return false end
+		teams[kind] = math.clamp(math.floor(n), 0, 4)
+		current = nil
+		save()
+		if painters[kind] then painters[kind]() end
+		return true
+	end
 	local function slotButton(kind: string, label: string)
 		local row = buttonRow()
 		local b = createButton(row, "", false, UDim2.fromScale(1, 0))
 		local function paint()
 			b.Text = ("%s team: %s"):format(label, teams[kind] > 0 and ("Team " .. teams[kind]) or "don't change")
 		end
+		painters[kind] = paint
 		withHint(b, "Click to cycle which team goes in Slot 2 for " .. label .. " fights (don't change, Team 1-4)")
 		track(b.MouseButton1Click:Connect(function()
 			teams[kind] = (teams[kind] + 1) % 5
@@ -7050,6 +7085,10 @@ local function buildWebhook()
 		local screenWeather, multiplier = weatherFromScreen()
 		local weather = screenWeather or (weatherId and prettyId(weatherId)) or "None"
 		print("[DagonHub][Castle] Weather at the end: " .. weather)
+		if not isRaid then
+			Builtin.lastCastle = { floor = floor, generated = generated, weather = weather, multiplier = multiplier,
+				fields = embedFields, at = os.time() }
+		end
 		send({
 			title = if isRaid then "Raid reward" else "Infinite Castle finished",
 			description = ("Floor **%s** - %s cards generated\nWeather: **%s**%s"):format(
@@ -7432,29 +7471,26 @@ Builtin.buildDiscordBot = function()
 		end
 		if cmd == "help" or cmd == "commands" then
 			if myAccountsHere()[1] ~= me then return end
-			card(msg.id, COLORS.help, "KatHub commands", "Add a name to ask one account (`lxv` is enough). No name or `all` = every account.", {
-				{ name = "`!tickets [name]`", value = "Instant Tickets owned + gained this session", inline = false },
-				{ name = "`!items <item> [name]`", value = "Any item count - `!items neptune`, `!items grade lxv`", inline = false },
-				{ name = "`!online [name]`", value = "Who's in the game, server type, farm on/off", inline = false },
-				{ name = "`!dagon [name]`", value = "Live Dagon form/bar/share + how far every Dagon got", inline = false },
-				{ name = "`!drops [name]`", value = "What the last Dagon dropped", inline = false },
-				{ name = "`!stop [name]` / `!start [name]`", value = "Turn Master Farm off / on", inline = false },
-				{ name = "`!rejoin <name>`", value = "Close that Roblox window so Account Manager relaunches it (name required)", inline = false },
-				{ name = "`!update [name]`", value = "Load the newest KatHub from GitHub - no re-executing", inline = false },
-				{ name = "`!restart [name]`", value = "Restart the farm loop (if it looks stuck)", inline = false },
-				{ name = "`!toggle <setting> on|off [name]`", value = "Any hub toggle - `!toggle fast attack off lxv`", inline = false },
-				{ name = "`!toggles [name]`", value = "Every toggle and whether it's on", inline = false },
-				{ name = "`!raids` / `!worldboss` / `!fishonly` `on|off [name]`", value = "Shortcuts", inline = false },
-				{ name = "`!config <name> [account]` / `!configs`", value = "Load a saved config / list them", inline = false },
-				{ name = "`!log [name]` / `!stats [name]`", value = "Last 15 log lines / session stats", inline = false },
-				{ name = "`!hide [name]` / `!show [name]`", value = "Hide / show the KatHub menu (like RightShift)", inline = false },
-				{ name = "`!where [name]`", value = "What each account is doing right now", inline = false },
-				{ name = "`!version [name]`", value = "Which KatHub version each account is running", inline = false },
-				{ name = "`!worldboss status` / `!raids status`", value = "Boss up or back in X min / raid window, timer, done", inline = false },
-				{ name = "`!worldboss once [name]`", value = "One World Boss kill now (counts for milestones), then back to farming", inline = false },
-				{ name = "`!timer <min> <command>` / `!timers`", value = "Run a command later - `!timer 60 raids off`", inline = false },
-				{ name = "`!report` / `!summary [at <hour>]`", value = "All-accounts status now / today's totals (or set the daily time)", inline = false },
-				{ name = "`!pingme [off]`", value = "@mention you on important alerts", inline = false },
+			card(msg.id, COLORS.help, "KatHub commands", "`[name]` = one account (`lxv` is enough). No name or `all` = every account.", {
+				{ name = "📊 Info", inline = false, value = table.concat({
+					"`!tickets` `!items <item>` `!top` - tickets / any item / biggest stacks",
+					"`!online` `!where` `!stats` `!today` `!version` - status, session, today",
+					"`!dagon` `!drops` `!castle` - Dagon tally, last drops, last Castle run",
+					"`!worldboss status` `!raids status` `!compare` `!report` `!summary`",
+				}, "\n") },
+				{ name = "🎣 Farm", inline = false, value = table.concat({
+					"`!start` `!stop` `!restart` - Master Farm on / off / restart loop",
+					"`!raids on|off` `!worldboss on|off|once` `!fishonly on|off`",
+					"`!priority dagon|raids` `!raidorder [<raid> up|down|top]`",
+					"`!team [dagon|raid <1-4>]` `!mine on|off` `!ore <ore> on|off`",
+					"`!toggle <setting> on|off` `!toggles`",
+				}, "\n") },
+				{ name = "💾 Configs", inline = false, value = "`!configs` `!config <cfg>` `!save <cfg>` `!autoload <cfg>`" },
+				{ name = "🖥️ PC", inline = false, value = table.concat({
+					"`!perf` - FPS / memory / ping  -  `!fps <cap>`  -  `!hide` `!show` menu",
+					"`!update` newest KatHub  -  `!rejoin <name>`  -  `!closeall confirm`",
+				}, "\n") },
+				{ name = "⏰ Alerts & timers", inline = false, value = "`!timer <min> <command>` `!timers` `!pingme [off]` `!log`" },
 			})
 			return
 		end
@@ -7732,6 +7768,210 @@ Builtin.buildDiscordBot = function()
 					handle({ id = msg.id, content = "!" .. rest2, author = { bot = false, id = msg.author and msg.author.id } })
 				end
 			end)
+		elseif cmd == "priority" then
+			local v, who = words[1], words[2]
+			if v ~= "dagon" and v ~= "raids" and v ~= "raid" then
+				if not isMe(v) then return end
+				card(msg.id, COLORS.farm, LocalPlayer.Name, "Priority: **" .. tostring(State.priority) .. " first**\nChange it: `!priority dagon|raids [name]`")
+				return
+			end
+			if not isMe(who) then return end
+			local val = if v == "dagon" then "Dagon" else "Raids"
+			if Builtin.setPriority then Builtin.setPriority(val) else State.priority = val end
+			card(msg.id, COLORS.farm, LocalPlayer.Name, "Priority set to **" .. val .. " first**")
+		elseif cmd == "raidorder" then
+			local order = Builtin.raidOrder and Builtin.raidOrder() or {}
+			local dirIdx = table.find(words, "up") or table.find(words, "down") or table.find(words, "top")
+			if not dirIdx then
+				if not isMe(words[1]) then return end
+				local lines = {}
+				for i, id in order do table.insert(lines, ("`%d` %s"):format(i, (string.gsub(id, "_", " ")))) end
+				card(msg.id, COLORS.farm, LocalPlayer.Name .. " - raid order",
+					(if #lines > 0 then table.concat(lines, "\n") else "Empty - open raids once.") .. "\n\nMove one: `!raidorder <raid> up|down|top [name]`")
+				return
+			end
+			if not isMe(words[dirIdx + 1]) then return end
+			local q = normalize(table.concat(words, " ", 1, dirIdx - 1))
+			local found = nil
+			for _, id in order do
+				if q ~= "" and string.find(normalize(id), q, 1, true) then found = id break end
+			end
+			if not found or not Builtin.moveRaid then
+				card(msg.id, COLORS.warn, LocalPlayer.Name, "No raid matches that - try `!raidorder`.")
+				return
+			end
+			Builtin.moveRaid(found, words[dirIdx])
+			local lines = {}
+			for i, id in (Builtin.raidOrder and Builtin.raidOrder() or {}) do
+				table.insert(lines, (if id == found then "**" else "") .. ("`%d` %s"):format(i, (string.gsub(id, "_", " "))) .. (if id == found then "**" else ""))
+			end
+			card(msg.id, COLORS.farm, LocalPlayer.Name .. " - raid order", table.concat(lines, "\n"))
+		elseif cmd == "team" or cmd == "teams" then
+			local kind, n, who = words[1], tonumber(words[2]), words[3]
+			if (kind ~= "dagon" and kind ~= "raid") or not n then
+				if not isMe(if kind == "dagon" or kind == "raid" then words[3] else words[1]) then return end
+				local t = Builtin.getTeams and Builtin.getTeams() or {}
+				local function show(v: number?) return if v and v > 0 then "Team " .. v else "don't change" end
+				card(msg.id, COLORS.farm, LocalPlayer.Name .. " - teams", nil, {
+					{ name = "Dagon", value = show(t.dagon), inline = true },
+					{ name = "Raid", value = show(t.raid), inline = true },
+					{ name = "Change", value = "`!team dagon|raid <1-4> [name]` (0 = don't change)", inline = false },
+				})
+				return
+			end
+			if not isMe(who) then return end
+			local ok = Builtin.setTeam and Builtin.setTeam(kind, n :: number)
+			card(msg.id, COLORS.farm, LocalPlayer.Name,
+				if ok then ("**%s** fights now use **%s**"):format(kind, if n == 0 then "whatever team is set" else "Team " .. math.floor(n :: number)) else "Teams aren't available.")
+		elseif cmd == "save" or cmd == "autoload" then
+			local cfgName, who = words[1], words[2]
+			if not cfgName then
+				if isLeader() then card(msg.id, COLORS.warn, "Configs", "`!save <config> [name]` saves the current settings\n`!autoload <config> [name]` makes it load on start") end
+				return
+			end
+			if not isMe(who) then return end
+			if cmd == "save" then
+				local ok = Builtin.saveConfig and Builtin.saveConfig(cfgName)
+				card(msg.id, if ok then COLORS.online else COLORS.warn, LocalPlayer.Name,
+					if ok then "Saved the current settings as **" .. cfgName .. "**" else "Couldn't save that config.")
+			else
+				local real = nil
+				for _, n2 in (Builtin.listConfigs and Builtin.listConfigs() or {}) do
+					if string.lower(n2) == cfgName then real = n2 end
+				end
+				if not real then
+					card(msg.id, COLORS.warn, LocalPlayer.Name, "No config named `" .. cfgName .. "` - save it first with `!save " .. cfgName .. "`.")
+				elseif Builtin.setAutoload then
+					Builtin.setAutoload(real)
+					card(msg.id, COLORS.online, LocalPlayer.Name, "**" .. real .. "** now loads every time this account starts.")
+				end
+			end
+		elseif cmd == "mine" or cmd == "ore" then
+			local query, state, who
+			if cmd == "mine" then
+				query, state, who = "Auto Mine", words[1], words[2]
+			else
+				local idx = table.find(words, "on") or table.find(words, "off")
+				if idx and idx > 1 then
+					query, state, who = "Mine " .. table.concat(words, " ", 1, idx - 1), words[idx], words[idx + 1]
+				end
+			end
+			if not query or (state ~= "on" and state ~= "off") then
+				if isLeader() then card(msg.id, COLORS.warn, "Mining", "`!mine on|off [name]`\n`!ore <ore> on|off [name]` - e.g. `!ore sky crystal on`") end
+				return
+			end
+			if not isMe(who) then return end
+			local q = normalize(query)
+			local hit = nil
+			for _, name in toggleOrder do
+				if string.sub(normalize(name), 1, #q) == q then hit = name break end
+			end
+			if not hit then
+				card(msg.id, COLORS.warn, LocalPlayer.Name, "No mining setting matches `" .. query .. "`.")
+			else
+				toggleRegistry[hit].set(state == "on")
+				card(msg.id, COLORS.farm, LocalPlayer.Name, ("**%s** turned **%s**"):format(hit, state))
+			end
+		elseif cmd == "perf" then
+			if not isMe(words[1]) then return end
+			local frames, t0 = 0, os.clock()
+			local conn = game:GetService("RunService").Heartbeat:Connect(function() frames += 1 end)
+			task.wait(2)
+			conn:Disconnect()
+			local fps = frames / (os.clock() - t0)
+			local mem = 0
+			pcall(function() mem = game:GetService("Stats"):GetTotalMemoryUsageMb() end)
+			local ping = 0
+			pcall(function() ping = LocalPlayer:GetNetworkPing() * 1000 end)
+			card(msg.id, if fps < 5 or mem > 3500 then COLORS.warn else COLORS.online, LocalPlayer.Name .. " - performance", nil, {
+				{ name = "FPS", value = ("%.0f"):format(fps), inline = true },
+				{ name = "Memory", value = ("%.0f MB"):format(mem), inline = true },
+				{ name = "Ping", value = ("%.0f ms"):format(ping), inline = true },
+				{ name = "Low PC mode", value = (toggleRegistry["Low PC mode"] and toggleRegistry["Low PC mode"].get()) and "on" or "off", inline = true },
+			})
+		elseif cmd == "fps" then
+			local n, who = tonumber(words[1]), words[2]
+			if not n then
+				if isLeader() then card(msg.id, COLORS.warn, "FPS cap", "`!fps <5-240> [name]` - used while Low PC mode is on") end
+				return
+			end
+			if not isMe(who) then return end
+			local active = Builtin.setFpsCap and Builtin.setFpsCap(n :: number)
+			card(msg.id, COLORS.farm, LocalPlayer.Name, ("FPS cap set to **%d**%s"):format(math.clamp(math.floor(n :: number), 5, 240),
+				if active then "" else " - it applies once Low PC mode is on (`!toggle low pc on`)"))
+		elseif cmd == "closeall" then
+			if words[1] ~= "confirm" then
+				if isLeader() then
+					card(msg.id, COLORS.warn, "Close all games?", "This closes **every** account's game. Account Manager will relaunch them unless you close it too.\nType `!closeall confirm` to do it.")
+				end
+				return
+			end
+			card(msg.id, COLORS.warn, LocalPlayer.Name, "Closing the game.")
+			task.wait(2)
+			pcall(function() game:Shutdown() end)
+		elseif cmd == "top" then
+			if not isMe(words[1]) then return end
+			if os.clock() - itemDataAt > 20 then
+				local before = itemDataAt
+				requestItems()
+				local untilT = os.clock() + 2.5
+				while itemDataAt == before and os.clock() < untilT do task.wait(0.1) end
+			end
+			local data = itemData and itemData[1]
+			local list = {}
+			if type(data) == "table" then
+				for k, v in data do
+					if type(k) == "string" and type(v) == "number" and v > 0 then table.insert(list, { k = k, v = v }) end
+				end
+			end
+			table.sort(list, function(a, b) return a.v > b.v end)
+			local lines = {}
+			for i = 1, math.min(15, #list) do
+				table.insert(lines, ("`%2d` %s **%s**"):format(i, (string.gsub(list[i].k, "_", " ")), commas(list[i].v)))
+			end
+			card(msg.id, COLORS.items, LocalPlayer.Name .. " - biggest stacks", if #lines > 0 then table.concat(lines, "\n") else "Couldn't read items yet.")
+		elseif cmd == "compare" then
+			if not isLeader() then return end
+			local all = allStatuses()
+			local function rank(title: string, get: (any) -> number): any
+				table.sort(all, function(a, b) return get(a) > get(b) end)
+				local lines = {}
+				for i, st in all do
+					if os.time() - (tonumber(st.t) or 0) < 86400 then
+						table.insert(lines, ("%s %s **%s**"):format(if i == 1 then "🥇" elseif i == 2 then "🥈" elseif i == 3 then "🥉" else "-",
+							tostring(st.name), commas(get(st))))
+					end
+				end
+				return { name = title, value = if #lines > 0 then table.concat(lines, "\n") else "-", inline = true }
+			end
+			card(msg.id, COLORS.dagon, "Account comparison", nil, {
+				rank("Instant Tickets", function(st) return tonumber(st.tickets) or 0 end),
+				rank("Tickets today", function(st) return tonumber(st.day and st.day.tickets) or 0 end),
+				rank("Dagons today", function(st) return tonumber(st.day and st.day.dagons) or 0 end),
+				rank("World Boss today", function(st) return tonumber(st.day and st.day.wb) or 0 end),
+			})
+		elseif cmd == "today" then
+			if not isMe(words[1]) then return end
+			local wbNow = Builtin.worldBossFights and Builtin.worldBossFights() or 0
+			card(msg.id, COLORS.dagon, LocalPlayer.Name .. " - today (" .. today() .. ")", nil, {
+				{ name = "Instant Tickets", value = "+" .. tostring(day.tickets), inline = true },
+				{ name = "Dagons", value = tostring(day.dagons), inline = true },
+				{ name = "Toji", value = tostring(day.toji), inline = true },
+				{ name = "World Boss fights", value = tostring(wbNow - day.wbStart), inline = true },
+			})
+		elseif cmd == "castle" then
+			if not isMe(words[1]) then return end
+			local c = Builtin.lastCastle
+			if not c then
+				card(msg.id, COLORS.dagon, LocalPlayer.Name, "No Infinite Castle run finished since KatHub started.")
+				return
+			end
+			local fields = { }
+			for i, f in (c.fields or {}) do if i <= 3 then table.insert(fields, f) end end
+			card(msg.id, COLORS.dagon, LocalPlayer.Name .. " - last Infinite Castle (" .. ago(c.at) .. ")",
+				("Floor **%s** - %s cards generated\nWeather: **%s**%s"):format(tostring(c.floor),
+					if tonumber(c.generated) then commas(tonumber(c.generated) :: number) else tostring(c.generated),
+					tostring(c.weather), if c.multiplier then "  (" .. tostring(c.multiplier) .. " multiplier)" else ""), fields)
 		elseif cmd == "hide" or cmd == "show" then
 			if not isMe(words[1]) then return end
 			if Builtin.setMenuVisible then Builtin.setMenuVisible(cmd == "show") end
