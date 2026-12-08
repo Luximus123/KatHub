@@ -1,4 +1,14 @@
 -- KatHub - load with: loadstring(game:HttpGet("<raw github url>"))()
+if (function(): boolean
+	local ok, g = pcall(function() return (getfenv() :: any).getgenv() end)
+	if not ok or type(g) ~= "table" then return false end
+	local now = os.clock()
+	if type(g.KatHubLoadingAt) == "number" and now - g.KatHubLoadingAt < 10 and now >= g.KatHubLoadingAt then
+		return true
+	end
+	g.KatHubLoadingAt = now
+	return false
+end)() then return end
 if not (function(): boolean
 	local KEYS_URL = "https://raw.githubusercontent.com/Luximus123/KatHub/refs/heads/main/keys.json"
 	local KEY_PATH = "DagonHub/key.txt"
@@ -419,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.77.1 (rejoin = close)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.77.2 (one copy on start)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
