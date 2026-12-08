@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.60 (auto world boss)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.61 (per-account autoload)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -4735,7 +4735,8 @@ local function buildConfigTab()
 	local Http = game:GetService("HttpService")
 	local TeleportService = game:GetService("TeleportService")
 	local CONFIG_DIR = "DagonHub/configs"
-	local AUTOLOAD_PATH = "DagonHub/autoload.txt"
+	local AUTOLOAD_PATH = "DagonHub/autoload_" .. LocalPlayer.Name .. ".txt"
+	local SHARED_AUTOLOAD = "DagonHub/autoload.txt"
 	local SCRIPT_COPY = "DagonHub/DagonFarmHub.lua"
 	local function canFiles(): boolean
 		return type(env.writefile) == "function" and type(env.readfile) == "function" and type(env.isfile) == "function"
@@ -4803,7 +4804,8 @@ local function buildConfigTab()
 	local function getAutoload(): string
 		if not canFiles() then return "" end
 		local ok, v = pcall(function()
-			return env.isfile(AUTOLOAD_PATH) and env.readfile(AUTOLOAD_PATH) or ""
+			if env.isfile(AUTOLOAD_PATH) then return env.readfile(AUTOLOAD_PATH) end
+			return env.isfile(SHARED_AUTOLOAD) and env.readfile(SHARED_AUTOLOAD) or ""
 		end)
 		return ok and v or ""
 	end
@@ -4906,12 +4908,12 @@ local function buildConfigTab()
 		if not n then return end
 		if not (canFiles() and env.isfile(configPath(n))) then saveConfig(n) end
 		pcall(env.writefile, AUTOLOAD_PATH, n)
-		setStatus("Autoload: " .. n)
+		setStatus("Autoload for " .. LocalPlayer.Name .. ": " .. n)
 		refresh()
 	end))
 	track(clearB.MouseButton1Click:Connect(function()
 		pcall(env.writefile, AUTOLOAD_PATH, "")
-		setStatus("Autoload cleared")
+		setStatus("Autoload cleared for " .. LocalPlayer.Name)
 		refresh()
 	end))
 	sectionHeader("Server")
