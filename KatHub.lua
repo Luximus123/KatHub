@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.73 (!hide / !show)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.74 (away mode)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -3283,6 +3283,7 @@ setStatus = function(newText: string)
 	newText = (newText:gsub("^Status:%s*", ""))
 	if newText ~= lastStatus and statusLabel.Parent then
 		lastStatus = newText
+		Builtin.lastStatus = newText
 		statusLabel.Text = newText
 	end
 end
@@ -5011,7 +5012,10 @@ local function buildConfigTab()
 			if takenOver or State.closeOnDisconnect then
 				rejoining = true
 				print("[DagonHub] Disconnected (" .. text .. ") - closing this Roblox window")
-				task.delay(2, function()
+				if Builtin.alert then
+					pcall(Builtin.alert, { title = "Disconnected", description = ("**%s**: %s\nClosing the window so Account Manager relaunches it."):format(LocalPlayer.Name, text), color = 0xE74C3C }, false)
+				end
+				task.delay(3, function()
 					pcall(function() game:Shutdown() end)
 				end)
 				return
@@ -6404,6 +6408,7 @@ Builtin.buildWorldBoss = function()
 						wb.lastFightAt = os.clock()
 					end
 					print("[DagonHub][WorldBoss] " .. wb.lastNotify)
+					if Builtin.onWorldBossNotify then task.spawn(pcall, Builtin.onWorldBossNotify, wb.lastNotify) end
 				end
 			end))
 		end
@@ -6506,11 +6511,24 @@ Builtin.buildWorldBoss = function()
 					wb.nextTry = os.clock() + (if cd then math.clamp(cd + 3, 10, 3700) elseif msg == "" then 1 else 30)
 					if msg ~= "" and not cd then print("[DagonHub][WorldBoss] Not available: " .. msg) end
 					if cd then print(("[DagonHub][WorldBoss] On cooldown - trying again in %ds"):format(cd + 3)) end
+					if cd then wb.returnsAt = os.time() + cd end
 				end
 			end
 		end
 	end)
 	Builtin.worldBossFights = function(): number return wb.kills end
+	Builtin.worldBossStatus = function(): any
+		local state
+		if os.clock() - (wb.lastFightAt or -math.huge) < 30 or wb.inFight then
+			state = "up - fighting"
+		elseif wb.returnsAt and wb.returnsAt > os.time() then
+			local left = wb.returnsAt - os.time()
+			state = ("gone - back in %d:%02d"):format(left // 60, left % 60)
+		else
+			state = "unknown (no fight tried yet)"
+		end
+		return { state = state, on = wb.on, repeatOn = wb.repeatOn, fights = wb.kills }
+	end
 	content = farmPage
 	createToggle("Auto World Boss", "Fights the world boss straight away whenever it's off cooldown (no window, no teleport). Works with Fish Dagon out only", false, function(on)
 		wb.on = on
@@ -7125,6 +7143,186 @@ Builtin.buildDiscordBot = function()
 		if d < 3600 then return math.floor(d / 60) .. "m ago" end
 		return math.floor(d / 3600) .. "h ago"
 	end
+	local STATUS_DIR = "DagonHub/status_"
+	local function today(): string return os.date("%Y-%m-%d") :: string end
+	local day = { date = today(), tickets = 0, dagons = 0, toji = 0, wb = 0, wbStart = 0 }
+	pcall(function()
+		local old = Http:JSONDecode(env.readfile(STATUS_DIR .. LocalPlayer.Name .. ".json"))
+		if type(old) == "table" and type(old.day) == "table" and old.day.date == today() then
+			for k, v in old.day do day[k] = v end
+		end
+	end)
+	day.wbStart = (Builtin.worldBossFights and Builtin.worldBossFights() or 0) - (tonumber(day.wb) or 0)
+	local lastDagonAt = os.time()
+	local function readF2(path: string): string?
+		local ok, v = pcall(function() return env.isfile(path) and env.readfile(path) or nil end)
+		return if ok then v else nil
+	end
+	local mentionId = string.gsub(readF2("DagonHub/mention.txt") or "", "%D", "")
+	Builtin.alert = function(embed: any, ping: boolean?)
+		embed.footer = embed.footer or { text = "KatHub - " .. LocalPlayer.Name }
+		embed.timestamp = embed.timestamp or DateTime.now():ToIsoDate()
+		if ping and mentionId ~= "" and Builtin.botCanPost and Builtin.botCanPost() then
+			local code = api("POST", "/channels/" .. cfg.channel .. "/messages", {
+				content = "<@" .. mentionId .. ">",
+				embeds = { embed },
+				allowed_mentions = { users = { mentionId } },
+			})
+			if code and code < 300 then return end
+		end
+		if Builtin.webhookSend then Builtin.webhookSend(embed) end
+	end
+	local function isLeader(): boolean return myAccountsHere()[1] == string.lower(LocalPlayer.Name) end
+	local prevDone2 = Builtin.onDagonDone
+	Builtin.onDagonDone = function(number: number, list: { any })
+		if prevDone2 then pcall(prevDone2, number, list) end
+		lastDagonAt = os.time()
+		day.dagons += 1
+		local info = Builtin.dagonInfo and Builtin.dagonInfo()
+		if info and info.form == 4 then day.toji += 1 end
+	end
+	local RARE = { "CURSEDWOMB", "BABYDAGON", "AWAKENEDDAGON", "DOMAINEXPANSION", "DAGONVSTOJI", "SEADAGON" }
+	local prevDrop2 = Builtin.onDrop
+	Builtin.onDrop = function(name: string, amount: number)
+		if prevDrop2 then pcall(prevDrop2, name, amount) end
+		local n = normalize(name)
+		if string.find(n, "INSTANTTICKET", 1, true) then day.tickets += amount end
+		for _, r in RARE do
+			if string.find(n, r, 1, true) then
+				Builtin.alert({ title = "Rare drop!", description = ("**%s** got **+%d %s**"):format(LocalPlayer.Name, amount, name), color = 0xE91E63 }, true)
+				break
+			end
+		end
+	end
+	Builtin.onWorldBossNotify = function(text: string)
+		if string.find(string.upper(text), "MILESTONE", 1, true) then
+			Builtin.alert({ title = "World Boss milestone", description = LocalPlayer.Name .. ": " .. text, color = 0xE67E22 }, false)
+		end
+	end
+	local lastRestartPost = 0
+	local restartWrapped = false
+	local function wrapRestart()
+		local prevRestart = Builtin.restartFarm
+		if restartWrapped or not prevRestart then return end
+		restartWrapped = true
+		Builtin.restartFarm = function(reason: string)
+			prevRestart(reason)
+			if os.clock() - lastRestartPost > 600 then
+				lastRestartPost = os.clock()
+				Builtin.alert({ title = "Farm restarted", description = ("**%s**: %s"):format(LocalPlayer.Name, tostring(reason)), color = 0xE67E22 }, false)
+			end
+		end
+	end
+	local function myStatus(): any
+		local strangers = Builtin.strangersInServer and Builtin.strangersInServer() or {}
+		local wbNow = Builtin.worldBossFights and Builtin.worldBossFights() or 0
+		day.wb = wbNow - day.wbStart
+		local total = itemData and findTickets(itemData, 0)
+		return {
+			name = LocalPlayer.Name, t = os.time(), version = SCRIPT_VERSION,
+			farm = State.farmEnabled == true, doing = Builtin.lastStatus or tostring(State.phase),
+			server = if #strangers > 0 then "public" else "private",
+			tickets = total, up = math.floor(os.clock() - startedAt),
+			session = { dagons = dagonsDone, wb = wbNow, tickets = gained },
+			day = day,
+		}
+	end
+	local function allStatuses(): { any }
+		local out = {}
+		pcall(function()
+			for _, path in env.listfiles("DagonHub") do
+				local file = string.match(path, "status_([^/\\]+)%.json$")
+				if file then
+					local ok, data = pcall(function() return Http:JSONDecode(env.readfile(path)) end)
+					if ok and type(data) == "table" then table.insert(out, data) end
+				end
+			end
+		end)
+		table.sort(out, function(a, b) return tostring(a.name) < tostring(b.name) end)
+		return out
+	end
+	local function statusFields(kind: string): { any }
+		local fields = {}
+		for _, st in allStatuses() do
+			local age = os.time() - (tonumber(st.t) or 0)
+			if age < 86400 then
+				local line
+				if age > 240 then
+					line = ("**offline?** last seen %s"):format(ago(tonumber(st.t) or 0))
+				elseif kind == "day" then
+					local d = st.day or {}
+					line = ("Tickets **+%s** - Dagons %s (Toji %s) - World Boss %s"):format(
+						tostring(d.tickets or 0), tostring(d.dagons or 0), tostring(d.toji or 0), tostring(d.wb or 0))
+				else
+					local up = tonumber(st.up) or 0
+					line = ("%s server - farm %s - %s\nTickets **%s** (+%s) - Dagons %s - World Boss %s - up %dh%02dm"):format(
+						tostring(st.server), st.farm and "on" or "off", tostring(st.doing),
+						st.tickets and commas(st.tickets) or "?", tostring(st.session and st.session.tickets or 0),
+						tostring(st.session and st.session.dagons or 0), tostring(st.session and st.session.wb or 0),
+						up // 3600, (up % 3600) // 60)
+				end
+				table.insert(fields, { name = tostring(st.name), value = line, inline = false })
+			end
+		end
+		return fields
+	end
+	Builtin.postReport = function(kind: string)
+		if kind == "day" then
+			Builtin.alert({ title = "Daily summary - " .. today(), color = 0x9B59B6, fields = statusFields("day") }, false)
+		else
+			Builtin.alert({ title = "Hourly status", color = 0x2ECC71, fields = statusFields("hour") }, false)
+		end
+	end
+	track(Players.PlayerRemoving:Connect(function(plr)
+		if plr == LocalPlayer then return end
+		local strangers = {}
+		if Builtin.strangersInServer then for _, n in Builtin.strangersInServer() do strangers[string.lower(n)] = true end end
+		if strangers[string.lower(plr.Name)] then return end
+		task.wait(1)
+		if isLeader() then
+			Builtin.alert({ title = "Account left the server", description = ("**%s** left - Account Manager should bring it back."):format(plr.Name), color = 0xE74C3C }, true)
+		end
+	end))
+	track(Players.PlayerAdded:Connect(function(plr)
+		task.wait(12)
+		local strangers = {}
+		if Builtin.strangersInServer then for _, n in Builtin.strangersInServer() do strangers[string.lower(n)] = true end end
+		if not strangers[string.lower(plr.Name)] and isLeader() and plr ~= LocalPlayer then
+			Builtin.alert({ title = "Account back", description = ("**%s** rejoined the server."):format(plr.Name), color = 0x2ECC71 }, false)
+		end
+	end))
+	local STUCK_MINUTES = 45
+	local lastHourPosted, lastDayPosted = (os.date("*t") :: any).hour, readF2("DagonHub/summary_last.txt") or ""
+	task.spawn(function()
+		task.wait(20)
+		while State.alive ~= false do
+			wrapRestart()
+			if day.date ~= today() then
+				day = { date = today(), tickets = 0, dagons = 0, toji = 0, wb = 0, wbStart = Builtin.worldBossFights and Builtin.worldBossFights() or 0 }
+			end
+			pcall(function() env.writefile(STATUS_DIR .. LocalPlayer.Name .. ".json", Http:JSONEncode(myStatus())) end)
+			if State.farmEnabled and not State.raidActive and os.time() - lastDagonAt > STUCK_MINUTES * 60 then
+				lastDagonAt = os.time()
+				Builtin.alert({ title = "No Dagon for " .. STUCK_MINUTES .. " minutes", description = LocalPlayer.Name .. " - restarting its farm loop.", color = 0xE67E22 }, true)
+				if Builtin.restartFarm then Builtin.restartFarm("no Dagon for " .. STUCK_MINUTES .. " min") end
+			end
+			if isLeader() then
+				local now = os.date("*t") :: any
+				if now.min < 2 and now.hour ~= lastHourPosted then
+					lastHourPosted = now.hour
+					Builtin.postReport("hour")
+				end
+				local hour = tonumber(readF2("DagonHub/summary_hour.txt") or "") or 21
+				if now.hour == hour and lastDayPosted ~= today() then
+					lastDayPosted = today()
+					pcall(function() env.writefile("DagonHub/summary_last.txt", lastDayPosted) end)
+					Builtin.postReport("day")
+				end
+			end
+			task.wait(60)
+		end
+	end)
+	local timers: { any } = {}
 	local function handle(msg: any)
 		if type(msg) ~= "table" or type(msg.content) ~= "string" then return end
 		if type(msg.author) == "table" and msg.author.bot then return end
@@ -7155,6 +7353,11 @@ Builtin.buildDiscordBot = function()
 				{ name = "`!config <name> [account]` / `!configs`", value = "Load a saved config / list them", inline = false },
 				{ name = "`!log [name]` / `!stats [name]`", value = "Last 15 log lines / session stats", inline = false },
 				{ name = "`!hide [name]` / `!show [name]`", value = "Hide / show the KatHub menu (like RightShift)", inline = false },
+				{ name = "`!where [name]`", value = "What each account is doing right now", inline = false },
+				{ name = "`!worldboss status` / `!raids status`", value = "Boss up or back in X min / raid window, timer, done", inline = false },
+				{ name = "`!timer <min> <command>` / `!timers`", value = "Run a command later - `!timer 60 raids off`", inline = false },
+				{ name = "`!report` / `!summary [at <hour>]`", value = "All-accounts status now / today's totals (or set the daily time)", inline = false },
+				{ name = "`!pingme [off]`", value = "@mention you on important alerts", inline = false },
 			})
 			return
 		end
@@ -7261,6 +7464,25 @@ Builtin.buildDiscordBot = function()
 			local body = table.concat(lines, "\n")
 			if #body > 3900 then body = string.sub(body, 1, 3890) .. "\n..." end
 			card(msg.id, COLORS.help, LocalPlayer.Name .. " - toggles", body)
+		elseif (cmd == "worldboss" or cmd == "raids") and words[1] == "status" then
+			if not isMe(words[2]) then return end
+			if cmd == "worldboss" then
+				local wbs = Builtin.worldBossStatus and Builtin.worldBossStatus() or {}
+				card(msg.id, COLORS.farm, LocalPlayer.Name .. " - World Boss", nil, {
+					{ name = "Boss", value = tostring(wbs.state or "?"), inline = true },
+					{ name = "Auto World Boss", value = wbs.on and "on" or "off", inline = true },
+					{ name = "Game's Repeat", value = wbs.repeatOn and "on" or "off", inline = true },
+					{ name = "Fights this session", value = tostring(wbs.fights or 0), inline = true },
+				})
+			else
+				card(msg.id, COLORS.farm, LocalPlayer.Name .. " - Raids", nil, {
+					{ name = "Raid window", value = State.raidWindowOpen and "open" or "closed", inline = true },
+					{ name = "Timer", value = tostring(State.raidTimerText or "-"), inline = true },
+					{ name = "Done this window", value = State.raidsDoneThisWindow and "yes" or "no", inline = true },
+					{ name = "Auto raids", value = State.raidsEnabled and "on" or "off", inline = true },
+					{ name = "In a raid now", value = State.raidActive and "yes" or "no", inline = true },
+				})
+			end
 		elseif cmd == "toggle" or cmd == "raids" or cmd == "worldboss" or cmd == "fishonly" then
 			local query, state, who
 			if cmd == "toggle" then
@@ -7343,6 +7565,60 @@ Builtin.buildDiscordBot = function()
 				{ name = "Instant Tickets", value = "+" .. gained, inline = true },
 				{ name = "Version", value = SCRIPT_VERSION, inline = true },
 			})
+		elseif cmd == "where" then
+			if not isMe(words[1]) then return end
+			card(msg.id, COLORS.online, LocalPlayer.Name, nil, {
+				{ name = "Doing", value = tostring(Builtin.lastStatus or State.phase or "-"), inline = false },
+				{ name = "Master Farm", value = State.farmEnabled and "on" or "off", inline = true },
+				{ name = "Step", value = tostring(State.masterStep or "-"), inline = true },
+			})
+		elseif cmd == "report" then
+			if not isLeader() then return end
+			Builtin.postReport("hour")
+		elseif cmd == "summary" then
+			if not isLeader() then return end
+			if words[1] == "at" and tonumber(words[2]) then
+				local h = math.clamp(math.floor(tonumber(words[2]) :: number), 0, 23)
+				pcall(function() env.writefile("DagonHub/summary_hour.txt", tostring(h)) end)
+				card(msg.id, COLORS.dagon, "Daily summary", ("Will post every day at **%d:00** (this PC's time)."):format(h))
+			else
+				Builtin.postReport("day")
+			end
+		elseif cmd == "pingme" then
+			if not isLeader() then return end
+			local id = type(msg.author) == "table" and tostring(msg.author.id) or ""
+			if words[1] == "off" then id = "" end
+			mentionId = id
+			pcall(function() env.writefile("DagonHub/mention.txt", id) end)
+			card(msg.id, COLORS.help, "Mentions", if id ~= "" then "You'll be @mentioned on important alerts (left server, stuck, rare drops)." else "Mentions turned off.")
+		elseif cmd == "timer" or cmd == "timers" then
+			if cmd == "timers" or words[1] == "list" then
+				if not isLeader() then return end
+				local lines = {}
+				for _, t in timers do
+					table.insert(lines, ("`!%s` in %d min"):format(t.command, math.max(0, math.ceil((t.at - os.clock()) / 60))))
+				end
+				card(msg.id, COLORS.help, "Timers", if #lines > 0 then table.concat(lines, "\n") else "No timers set.")
+				return
+			end
+			local mins = tonumber(words[1])
+			local rest2 = string.match(text, "^!timers?%s+%S+%s+!?(.+)$")
+			if not mins or not rest2 or mins <= 0 then
+				if isLeader() then card(msg.id, COLORS.warn, "Timer", "Use `!timer <minutes> <command>` - e.g. `!timer 60 raids off`") end
+				return
+			end
+			local entry = { at = os.clock() + mins * 60, command = rest2 }
+			table.insert(timers, entry)
+			if isLeader() then
+				card(msg.id, COLORS.help, "Timer set", ("`!%s` in **%d min**"):format(rest2, mins))
+			end
+			task.delay(mins * 60, function()
+				local i = table.find(timers, entry)
+				if i then table.remove(timers, i) end
+				if State.alive ~= false then
+					handle({ id = msg.id, content = "!" .. rest2, author = { bot = false, id = msg.author and msg.author.id } })
+				end
+			end)
 		elseif cmd == "hide" or cmd == "show" then
 			if not isMe(words[1]) then return end
 			if Builtin.setMenuVisible then Builtin.setMenuVisible(cmd == "show") end
