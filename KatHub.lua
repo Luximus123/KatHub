@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.63.1 (repeat tidy)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.63.2 (raid shop log)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5889,6 +5889,16 @@ Builtin.buildTeleportTab = function()
 				table.sort(names)
 				add(table.concat(names, ", "))
 			end
+			add("\n-- Raid shop (RaidShopData + last RaidShopState)")
+			pcall(function()
+				local mod = game:GetService("ReplicatedStorage"):FindFirstChild("RaidShopData", true)
+				if mod and mod:IsA("ModuleScript") then
+					local ok, data = pcall(require, mod)
+					local ok2, j = pcall(function() return game:GetService("HttpService"):JSONEncode(data) end)
+					add("RaidShopData: " .. string.sub(ok and ok2 and j or tostring(data), 1, 8000))
+				end
+			end)
+			add("RaidShopState: " .. string.sub(Builtin.lastRaidShopState or "(none yet - open a raid shop once)", 1, 8000))
 			local path = "DagonHub/scan_" .. LocalPlayer.Name .. ".txt"
 			pcall(function() env.writefile(path, table.concat(out, "\n")) end)
 			print("[DagonHub] Game scan saved: " .. path .. " (" .. #out .. " lines)")
@@ -6144,6 +6154,17 @@ Builtin.buildTeams = function()
 	slotButton("raid", "Raid")
 end
 Builtin.buildTeams()
+task.spawn(function()
+	local r = findRemoteIn(ReplicatedStorage, "RaidShopState")
+	if r and r:IsA("RemoteEvent") then
+		track((r :: RemoteEvent).OnClientEvent:Connect(function(...)
+			local args = table.pack(...)
+			local ok, j = pcall(function() return game:GetService("HttpService"):JSONEncode(args) end)
+			Builtin.lastRaidShopState = ok and j or tostring(args[1])
+			print("[DagonHub][RaidShop] " .. string.sub(Builtin.lastRaidShopState, 1, 3000))
+		end))
+	end
+end)
 Builtin.buildWorldBoss = function()
 	local Http = game:GetService("HttpService")
 	local wb = { on = false, inFight = false, lastNotify = "", notifyAt = 0, nextTry = 0, kills = 0 }
