@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.77.3 (expedition log fix)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.77.4 (KatHub-not-running alert)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -7448,6 +7448,8 @@ Builtin.buildDiscordBot = function()
 		end
 	end))
 	local STUCK_MINUTES = 45
+	local idleSince: { [string]: number } = {}
+	local idleWarned: { [string]: boolean } = {}
 	local lastHourPosted, lastDayPosted = (os.date("*t") :: any).hour, readF2("DagonHub/summary_last.txt") or ""
 	task.spawn(function()
 		task.wait(20)
@@ -7463,6 +7465,26 @@ Builtin.buildDiscordBot = function()
 				if Builtin.restartFarm then Builtin.restartFarm("no Dagon for " .. STUCK_MINUTES .. " min") end
 			end
 			if isLeader() then
+				local strangers = {}
+				if Builtin.strangersInServer then for _, n in Builtin.strangersInServer() do strangers[string.lower(n)] = true end end
+				for _, plr in Players:GetPlayers() do
+					local n = plr.Name
+					if plr ~= LocalPlayer and not strangers[string.lower(n)] then
+						local okF, st = pcall(function() return Http:JSONDecode(env.readfile(STATUS_DIR .. n .. ".json")) end)
+						local age = if okF and type(st) == "table" then os.time() - (tonumber(st.t) or 0) else math.huge
+						idleSince[n] = idleSince[n] or os.time()
+						if age < 180 then
+							idleSince[n] = os.time()
+							idleWarned[n] = nil
+						elseif os.time() - idleSince[n] > 300 and not idleWarned[n] then
+							idleWarned[n] = true
+							Builtin.alert({ title = "KatHub isn't running on " .. n,
+								description = ("**%s** is in the game but its KatHub stopped (no update for %s). It's probably standing AFK - is Wave open? Re-run the loader on it."):format(
+									n, if age == math.huge then "a while" else math.floor(age / 60) .. " min"),
+								color = 0xE74C3C }, true)
+						end
+					end
+				end
 				local now = os.date("*t") :: any
 				if now.min < 2 and now.hour ~= lastHourPosted then
 					lastHourPosted = now.hour
