@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.54 (private servers only)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.55 (close on disconnect)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -4937,7 +4937,26 @@ local function buildConfigTab()
 	end))
 	local rejoining = false
 	local function tryRejoin(reason: string)
-		if rejoining or not State.autoRejoin then return end
+		if rejoining then return end
+		do
+			local text = reason
+			pcall(function()
+				local m = GuiService:GetErrorMessage()
+				if m and m ~= "" then text = m end
+			end)
+			local u = string.upper(text)
+			local takenOver = string.find(u, "SAME ACCOUNT", 1, true) or string.find(u, "DIFFERENT DEVICE", 1, true)
+				or string.find(u, "ANOTHER DEVICE", 1, true) or string.find(u, "273", 1, true)
+			if takenOver or State.closeOnDisconnect then
+				rejoining = true
+				print("[DagonHub] Disconnected (" .. text .. ") - closing this Roblox window")
+				task.delay(2, function()
+					pcall(function() game:Shutdown() end)
+				end)
+				return
+			end
+		end
+		if not State.autoRejoin then return end
 		rejoining = true
 		print("[DagonHub] Disconnected (" .. reason .. ") - rejoining this same server")
 		queueRerun()
@@ -4972,6 +4991,10 @@ local function buildConfigTab()
 	createToggle("Auto-rejoin same server", "If you get disconnected, rejoin this exact server - never a public one", true, function(on)
 		State.autoRejoin = on
 	end)
+	State.closeOnDisconnect = true
+	createToggle("Close Roblox on disconnect", "For Roblox Account Manager: close the kicked window so RAM relaunches into your private server (turns off auto-rejoin)", true, function(on)
+		State.closeOnDisconnect = on
+	end)
 	State.privateOnly = true
 	createToggle("Private servers only", "If a teleport, rejoin or game update drops you into a public server while you're away, stop and leave the game", true, function(on)
 		State.privateOnly = on
@@ -5000,6 +5023,8 @@ local function buildConfigTab()
 				end
 				task.wait(1)
 				LocalPlayer:Kick("KatHub: you were moved into a public server while AFK, so it left. Rejoin your private server.")
+				task.wait(2)
+				pcall(function() game:Shutdown() end)
 			end)
 		end
 	end
