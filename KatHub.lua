@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.75 (world boss once)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.75.1 (once when meter full)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6528,7 +6528,10 @@ Builtin.buildWorldBoss = function()
 		else
 			state = "unknown (no fight tried yet)"
 		end
-		return { state = state, on = wb.on, repeatOn = wb.repeatOn, fights = wb.kills }
+		local cur, max = nil, nil
+		if Builtin.worldBossMeter then cur, max = Builtin.worldBossMeter() end
+		return { state = state, on = wb.on, repeatOn = wb.repeatOn, fights = wb.kills,
+			meter = if cur and max then ("%.1fM / %.0fM"):format(cur / 1e6, max / 1e6) else "?" }
 	end
 	content = farmPage
 	createToggle("Auto World Boss", "Fights the world boss straight away whenever it's off cooldown (no window, no teleport). Works with Fish Dagon out only", false, function(on)
@@ -6558,11 +6561,42 @@ Builtin.buildWorldBoss = function()
 		local m, sec = string.match(string.upper(leavesLabel.Text), "LEAVES%s+(%d+):(%d+)")
 		return if m then tonumber(m) * 60 + tonumber(sec) else nil
 	end
+	local meterLabel: TextLabel? = nil
+	local function num(n: string, unit: string): number
+		local v = tonumber(n) or 0
+		return v * (if unit == "M" then 1e6 elseif unit == "K" then 1e3 elseif unit == "B" then 1e9 else 1)
+	end
+	local function meter(): (number?, number?)
+		if not (meterLabel and meterLabel.Parent) then
+			meterLabel = nil
+			for _, d in PlayerGui:GetDescendants() do
+				if d:IsA("TextLabel") and string.match(string.upper(d.Text), "^%s*[%d%.]+[KMB]?%s*/%s*[%d%.]+[KMB]?%s*$") then
+					local gui = d:FindFirstAncestorWhichIsA("ScreenGui")
+					local near = false
+					if gui then
+						for _, x in gui:GetDescendants() do
+							if x:IsA("TextLabel") and string.find(string.upper(x.Text), "SERVER METER", 1, true) then near = true break end
+						end
+					end
+					if near then meterLabel = d break end
+				end
+			end
+		end
+		if not meterLabel then return nil, nil end
+		local a, ua, b, ub = string.match(string.upper(meterLabel.Text), "([%d%.]+)([KMB]?)%s*/%s*([%d%.]+)([KMB]?)")
+		if not a then return nil, nil end
+		return num(a, ua), num(b, ub)
+	end
+	local function meterFull(): boolean
+		local cur, max = meter()
+		return cur ~= nil and max ~= nil and max > 0 and cur >= max * 0.999
+	end
+	Builtin.worldBossMeter = meter
 	task.spawn(function()
 		local nextOnce = 0
 		while State.alive do
 			task.wait(1)
-			local want = (wb.once and not wb.on and not wb.killedThisSpawn) or wb.onceNow
+			local want = (wb.once and not wb.on and not wb.killedThisSpawn and meterFull()) or wb.onceNow
 			if want and action and os.clock() >= nextOnce and not wb.inFight and not State.raidActive
 				and State.phase ~= "Fighting" then
 				if wb.synced and wb.repeatOn then fire("repeat") task.wait(1) end
@@ -6595,7 +6629,7 @@ Builtin.buildWorldBoss = function()
 			end
 		end
 	end)
-	createToggle("World Boss once per spawn", "One kill each time the boss comes back (counts you for the meter milestones), then back to Dagon. Use instead of Auto World Boss", false, function(on)
+	createToggle("World Boss once per spawn", "Waits until the server meter is full, kills it once (all milestones at once), then back to Dagon. Use instead of Auto World Boss", false, function(on)
 		wb.once = on
 	end)
 	createToggle("Fast world boss fights", "Skips the battle view and starts the next fight the moment one ends", true, function(on)
@@ -7536,6 +7570,7 @@ Builtin.buildDiscordBot = function()
 					{ name = "Auto World Boss", value = wbs.on and "on" or "off", inline = true },
 					{ name = "Game's Repeat", value = wbs.repeatOn and "on" or "off", inline = true },
 					{ name = "Fights this session", value = tostring(wbs.fights or 0), inline = true },
+					{ name = "Server meter", value = tostring(wbs.meter or "?"), inline = true },
 				})
 			else
 				card(msg.id, COLORS.farm, LocalPlayer.Name .. " - Raids", nil, {
