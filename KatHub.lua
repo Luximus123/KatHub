@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.67 (share guard)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.67.1 (dagon cleanup)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -1116,7 +1116,7 @@ Builtin.autoFight = function(state: boolean)
 	local finder = if State.raidActive then findRaidAuto else findBossAuto
 	local button = finder(State.pulsing)
 	if not button then
-		if state then
+		if state and not State.pulsing and State.phase == "Fighting" then
 			warnThrottled("fightgui", "Boss panel AUTO button not found on screen.")
 		end
 		return
@@ -6221,10 +6221,14 @@ Builtin.buildDagonPanel = function()
 		return tostring(math.floor(n))
 	end
 	local function iPost(): boolean
+		local strangers = {}
+		if Builtin.strangersInServer then
+			for _, n in Builtin.strangersInServer() do strangers[string.lower(n)] = true end
+		end
 		local mine = {}
 		for _, plr in Players:GetPlayers() do
 			local n = string.lower(plr.Name)
-			if n == "celxrix" or n == "lxvjae" or n == "thisgameismudd" or plr == LocalPlayer then table.insert(mine, n) end
+			if not strangers[n] or plr == LocalPlayer then table.insert(mine, n) end
 		end
 		table.sort(mine)
 		return mine[1] == string.lower(LocalPlayer.Name)
@@ -6307,8 +6311,12 @@ Builtin.buildDagonPanel = function()
 				if first and last and last.t - first.t >= 10 and left > 0 then
 					local rate = (last.bar - first.bar) / (last.t - first.t)
 					local need = (st.barMax - st.bar) / left
-					paceL.Text = ("%s/s - need %s/s %s"):format(short(rate), short(need),
-						if rate >= need then "(on pace)" else "(too slow)")
+					if left > 180 and rate >= need then
+						paceL.Text = ("%s/s - time isn't a limit"):format(short(rate))
+					else
+						paceL.Text = ("%s/s - need %s/s %s"):format(short(rate), short(need),
+							if rate >= need then "(on pace)" else "(too slow)")
+					end
 				else
 					paceL.Text = "measuring..."
 				end
