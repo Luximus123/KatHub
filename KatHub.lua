@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.61.1 (world boss loop)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.62 (fast world boss)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6148,6 +6148,8 @@ Builtin.buildWorldBoss = function()
 	local Http = game:GetService("HttpService")
 	local wb = { on = false, inFight = false, lastNotify = "", notifyAt = 0, nextTry = 0, kills = 0 }
 	local action = findRemoteIn(ReplicatedStorage, "WorldBossAction")
+	local syncInBattle = findRemoteIn(ReplicatedStorage, "SyncInBattle")
+	wb.fast = true
 	for _, name in { "WorldBossSync", "WorldBossNotify" } do
 		local r = findRemoteIn(ReplicatedStorage, name)
 		if r and r:IsA("RemoteEvent") then
@@ -6184,7 +6186,7 @@ Builtin.buildWorldBoss = function()
 	end
 	task.spawn(function()
 		while State.alive do
-			task.wait(0.3)
+			task.wait(if wb.fast then 0.05 else 0.3)
 			if wb.on and action and os.clock() >= wb.nextTry and not wb.inFight
 				and not State.raidActive and not (State.phase == "Fighting" and not State.fishOnly) then
 				local sentAt = os.clock()
@@ -6193,16 +6195,23 @@ Builtin.buildWorldBoss = function()
 					else (action :: RemoteFunction):InvokeServer("fight") end
 				end)
 				local deadline = os.clock() + 4
-				while os.clock() < deadline and wb.notifyAt < sentAt do task.wait(0.2) end
+				while os.clock() < deadline and wb.notifyAt < sentAt and not wb.inFight do task.wait(0.05) end
 				local msg = if wb.notifyAt >= sentAt then string.upper(wb.lastNotify) else ""
 				if string.find(msg, "KILL", 1, true) or wb.inFight then
-					local untilT = os.clock() + 120
-					while wb.inFight and os.clock() < untilT do task.wait(0.2) end
+					if wb.fast and syncInBattle then
+						pcall(function() (syncInBattle :: RemoteEvent):FireServer(false) end)
+					end
+					local untilT = os.clock() + 20
+					while os.clock() < untilT do
+						if wb.notifyAt >= sentAt and string.find(string.upper(wb.lastNotify), "KILLED", 1, true) then break end
+						if not wb.inFight and os.clock() - sentAt > 0.5 then break end
+						task.wait(0.05)
+					end
 					wb.kills += 1
 					if wb.kills % 25 == 1 then
 						print("[DagonHub][WorldBoss] Fighting the world boss (" .. wb.kills .. " fights this session)")
 					end
-					wb.nextTry = os.clock() + 0.5
+					wb.nextTry = os.clock() + (if wb.fast then 0.1 else 0.5)
 				else
 					local cd = cooldownFrom(msg)
 					wb.nextTry = os.clock() + (if cd then math.clamp(cd + 3, 10, 3700) else 30)
@@ -6216,6 +6225,9 @@ Builtin.buildWorldBoss = function()
 		wb.on = on
 		wb.nextTry = 0
 		if on and not action then setStatus("World boss remote not found") end
+	end)
+	createToggle("Fast world boss fights", "Skips the battle view and starts the next fight the moment one ends", true, function(on)
+		wb.fast = on
 	end)
 end
 Builtin.buildPopupCloser = function()
