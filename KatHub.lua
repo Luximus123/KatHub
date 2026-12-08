@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.57 (discord commands)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.57.1 (bot token fix)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6631,6 +6631,7 @@ Builtin.buildDiscordBot = function()
 		local lastId: string? = nil
 		task.wait(3 + (#LocalPlayer.Name % 5))
 		while State.alive ~= false do
+			if cfg.token == "" then cfg.token = readF("DagonHub/bot_token.txt", "") end
 			if cfg.on and cfg.token ~= "" and cfg.channel ~= "" then
 				local path = "/channels/" .. cfg.channel .. "/messages?limit=" .. (lastId and ("20&after=" .. lastId) or "1")
 				local code, data = api("GET", path)
@@ -6683,22 +6684,25 @@ Builtin.buildDiscordBot = function()
 		track(tb.FocusLost:Connect(function()
 			local v = string.gsub(tb.Text, "%s", "")
 			onSave(v)
-			if placeholder ~= "bot token" then tb.Text = v end
 		end))
 		return tb
 	end
-	local tokenBox = box("bot token", "", "Discord Developer Portal > your app > Bot > Reset Token. Saved on this PC only", function(v)
-		if v == "" then return end
-		cfg.token = v
-		writeF("DagonHub/bot_token.txt", v)
+	local tokenBox: TextBox
+	tokenBox = box("bot token", "", "Discord Developer Portal > your app > Bot > Reset Token. Saved on this PC only", function(v)
+		if v ~= "" then
+			cfg.token = v
+			writeF("DagonHub/bot_token.txt", v)
+			print("[DagonHub][Bot] Bot token saved (" .. #v .. " characters)")
+			setStatus("Bot token saved")
+		end
+		tokenBox.Text = "" -- never leave the token on screen
+		tokenBox.PlaceholderText = if cfg.token ~= "" then "bot token saved (paste to replace)" else "paste bot token"
 	end)
 	tokenBox.PlaceholderText = if cfg.token ~= "" then "bot token saved (paste to replace)" else "paste bot token"
-	track(tokenBox.FocusLost:Connect(function()
-		tokenBox.Text = ""
-		tokenBox.PlaceholderText = if cfg.token ~= "" then "bot token saved (paste to replace)" else "paste bot token"
-	end))
-	box("channel id", cfg.channel, "Right-click the channel > Copy Channel ID (Developer Mode on)", function(v)
+	local channelBox: TextBox
+	channelBox = box("channel id", cfg.channel, "Right-click the channel > Copy Channel ID (Developer Mode on)", function(v)
 		cfg.channel = v
+		channelBox.Text = v
 		writeF("DagonHub/bot_channel.txt", v)
 	end)
 	createToggle("Discord commands", "Answer !tickets / !tickets <name> / !online in that channel", true, function(on)
