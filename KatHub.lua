@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.64.2 (repeat toggle fix)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.65 (dagon status)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6176,6 +6176,95 @@ Builtin.buildTeams = function()
 	slotButton("raid", "Raid")
 end
 Builtin.buildTeams()
+Builtin.buildDagonPanel = function()
+	content = farmPage
+	sectionHeader("Dagon status")
+	local formL = infoLine("Form")
+	local barL = infoLine("Bar")
+	local timeL = infoLine("Time left")
+	local paceL = infoLine("Pace")
+	formL.Text, barL.Text, timeL.Text, paceL.Text = "not up", "-", "-", "-"
+	local st = { active = false, form = 0, name = "", bar = 0, barMax = 0, endsAt = 0, samples = {}, posted = {}, keysLogged = false }
+	local FORM_NAMES = { "Baby", "Awakened", "Domain", "Toji" }
+	local function short(n: number): string
+		if n >= 1e6 then return ("%.1fM"):format(n / 1e6) end
+		if n >= 1e3 then return ("%.0fK"):format(n / 1e3) end
+		return tostring(math.floor(n))
+	end
+	local function iPost(): boolean
+		local mine = {}
+		for _, plr in Players:GetPlayers() do
+			local n = string.lower(plr.Name)
+			if n == "celxrix" or n == "lxvjae" or n == "thisgameismudd" or plr == LocalPlayer then table.insert(mine, n) end
+		end
+		table.sort(mine)
+		return mine[1] == string.lower(LocalPlayer.Name)
+	end
+	local r = findRemoteIn(ReplicatedStorage, "SeaBossSync")
+	if r and r:IsA("RemoteEvent") then
+		track((r :: RemoteEvent).OnClientEvent:Connect(function(data)
+			if type(data) ~= "table" then return end
+			if not st.keysLogged and data.active then
+				st.keysLogged = true
+				local keys = {}
+				for k, v in data do if type(v) ~= "table" then table.insert(keys, tostring(k) .. "=" .. tostring(v)) end end
+				table.sort(keys)
+				print("[DagonHub][Dagon] Sync fields: " .. table.concat(keys, ", "))
+			end
+			st.active = data.active == true
+			if not st.active then
+				st.form, st.samples, st.posted = 0, {}, {}
+				return
+			end
+			local form = tonumber(data.formIndex) or st.form
+			if form ~= st.form then
+				if st.form > 0 then
+					print(("[DagonHub][Dagon] Form %d -> %d (%s)"):format(st.form, form, tostring(data.formName)))
+				end
+				st.form = form
+				st.samples = {}
+				if form >= 3 and not st.posted[form] and Builtin.webhookSend and iPost() then
+					st.posted[form] = true
+					Builtin.webhookSend({
+						title = if form >= 4 then "Dagon vs Toji is up!" else "Dagon reached Domain Expansion",
+						description = ("Form %d: **%s**\nGuaranteed: %s"):format(form, tostring(data.formName or FORM_NAMES[form]),
+							if form >= 4 then "3 Instant Tickets" else "1 Instant Ticket"),
+						color = if form >= 4 then 0xF1C40F else 0x9B59B6,
+					})
+				end
+			end
+			st.name = tostring(data.formName or FORM_NAMES[form] or "?")
+			st.bar = tonumber(data.bar) or st.bar
+			st.barMax = tonumber(data.barMax) or st.barMax
+			st.endsAt = tonumber(data.endsAt) or st.endsAt
+			table.insert(st.samples, { t = os.clock(), bar = st.bar })
+			while #st.samples > 0 and os.clock() - st.samples[1].t > 60 do table.remove(st.samples, 1) end
+		end))
+	end
+	task.spawn(function()
+		while State.alive do
+			task.wait(1)
+			if not st.active then
+				formL.Text, barL.Text, timeL.Text, paceL.Text = "not up", "-", "-", "-"
+			else
+				formL.Text = ("%d/4  %s"):format(st.form, st.name)
+				local pct = if st.barMax > 0 then st.bar / st.barMax * 100 else 0
+				barL.Text = ("%s / %s  (%d%%)"):format(short(st.bar), short(st.barMax), math.floor(pct))
+				local left = math.max(0, st.endsAt - DateTime.now().UnixTimestamp)
+				timeL.Text = ("%d:%02d"):format(math.floor(left / 60), left % 60)
+				local first, last = st.samples[1], st.samples[#st.samples]
+				if first and last and last.t - first.t >= 10 and left > 0 then
+					local rate = (last.bar - first.bar) / (last.t - first.t)
+					local need = (st.barMax - st.bar) / left
+					paceL.Text = ("%s/s - need %s/s %s"):format(short(rate), short(need),
+						if rate >= need then "(on pace)" else "(too slow)")
+				else
+					paceL.Text = "measuring..."
+				end
+			end
+		end
+	end)
+end
 Builtin.buildWorldBoss = function()
 	local Http = game:GetService("HttpService")
 	local wb = { on = false, inFight = false, lastNotify = "", notifyAt = 0, nextTry = 0, kills = 0 }
@@ -6374,6 +6463,7 @@ Builtin.buildPopupCloser = function()
 end
 Builtin.buildPopupCloser()
 Builtin.buildWorldBoss()
+Builtin.buildDagonPanel()
 local function buildWebhook()
 	local env = getfenv() :: any
 	local Http = game:GetService("HttpService")
