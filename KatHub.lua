@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.58 (alerts via bot)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.59 (fish dagon out only)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -3565,9 +3565,18 @@ end
 content = farmPage
 sectionHeader("Dagon")
 createToggle("Master Farm", "Lobby, island, fish, Dagon, back to lobby", false, function(on)
-	State.farmEnabled = on
-	State.farmStartedAt = on and os.clock() or nil
-	if not on then setStatus("Stopping...") end
+	State.masterToggle = on
+	State.farmEnabled = on or State.fishOnly == true
+	State.farmStartedAt = State.farmEnabled and os.clock() or nil
+	if not State.farmEnabled then setStatus("Stopping...") end
+end)
+createToggle("Fish Dagon out only", "Same loop as Master Farm, but never fights Dagon - just keeps fishing on the island to bring it out", false, function(on)
+	State.fishOnly = on
+	State.farmEnabled = on or State.masterToggle == true
+	State.farmStartedAt = State.farmEnabled and os.clock() or nil
+	State.autoFightOn = nil
+	if on then setAutoFight(false, true) end
+	if not State.farmEnabled then setStatus("Stopping...") end
 end)
 createToggle("Wait over water", "Off: go to the lobby after Dagon. On: stay, standing just above the water", false, function(on)
 	State.waitAtSea = on
@@ -6133,6 +6142,26 @@ Builtin.buildTeams = function()
 	slotButton("raid", "Raid")
 end
 Builtin.buildTeams()
+task.spawn(function()
+	local Http = game:GetService("HttpService")
+	for _, name in { "WorldBossSync", "WorldBossNotify" } do
+		local r = findRemoteIn(ReplicatedStorage, name)
+		if r and r:IsA("RemoteEvent") then
+			local n = 0
+			track((r :: RemoteEvent).OnClientEvent:Connect(function(...)
+				n += 1
+				if n > 12 then return end
+				local args = table.pack(...)
+				local parts = {}
+				for i = 1, args.n do
+					local ok, j = pcall(function() return Http:JSONEncode(args[i]) end)
+					parts[i] = ok and j or tostring(args[i])
+				end
+				print(("[DagonHub][WorldBoss] %s: %s"):format(name, string.sub(table.concat(parts, " | "), 1, 1200)))
+			end))
+		end
+	end
+end)
 Builtin.buildPopupCloser = function()
 	local closeIt = true
 	content = miscPage
@@ -7900,7 +7929,11 @@ local function masterLoop()
 					setAutoFish(true, reassert)
 				end
 				local where = if fightingFromBoat then " (from boat)" else ""
-				if State.fastAttack then
+				if State.fishOnly then
+					setAutoFight(false)
+					setAutoFish(true, reassert)
+					setStatus("Status: Dagon up - fishing only (not fighting)")
+				elseif State.fastAttack then
 					setStatus("Status: Dagon - Fast Attacking" .. where)
 				else
 					setAutoFight(true, reassert)
@@ -7989,7 +8022,7 @@ local function masterLoop()
 end
 local function fastAttackLoop()
 	local function shouldPulse(): boolean
-		if not State.fastAttack or not getRoot() then return false end
+		if not State.fastAttack or State.fishOnly or not getRoot() then return false end
 		if (State.farmEnabled or State.raidActive) then return State.phase == "Fighting" end
 		return isDagonSpawned() and findBossAuto() ~= nil
 	end
