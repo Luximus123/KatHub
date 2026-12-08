@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.53.1 (raid stuck fix)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.54 (private servers only)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -4912,9 +4912,9 @@ local function buildConfigTab()
 		or (type(env.syn) == "table" and env.syn.queue_on_teleport) or nil
 	local scriptUrl = type(env.getgenv) == "function" and env.getgenv().KatHubURL or nil
 	local QUEUE_CODE = if type(scriptUrl) == "string" and scriptUrl ~= ""
-		then ('if game.PlaceId == %d then getgenv().KatHubURL = %q pcall(function() loadstring(game:HttpGet(%q))() end) end')
+		then ('if game.PlaceId == %d then getgenv().KatHubAutoRun = true getgenv().KatHubURL = %q pcall(function() loadstring(game:HttpGet(%q))() end) end')
 			:format(game.PlaceId, scriptUrl, scriptUrl)
-		else ('if game.PlaceId == %d then pcall(function() loadstring(readfile("%s"))() end) end')
+		else ('if game.PlaceId == %d then getgenv().KatHubAutoRun = true pcall(function() loadstring(readfile("%s"))() end) end')
 			:format(game.PlaceId, SCRIPT_COPY)
 	local queued = false
 	local function queueRerun()
@@ -4972,7 +4972,39 @@ local function buildConfigTab()
 	createToggle("Auto-rejoin same server", "If you get disconnected, rejoin this exact server - never a public one", true, function(on)
 		State.autoRejoin = on
 	end)
-	infoLine("This server").Text = game.PrivateServerId ~= "" and "private" or "public"
+	State.privateOnly = true
+	createToggle("Private servers only", "If a teleport, rejoin or game update drops you into a public server while you're away, stop and leave the game", true, function(on)
+		State.privateOnly = on
+	end)
+	do
+		local env4 = getfenv() :: any
+		local g = type(env4.getgenv) == "function" and env4.getgenv() or {}
+		local autoRun = g.KatHubAutoRun == true
+		g.KatHubAutoRun = nil
+		local isPrivate = game.PrivateServerId ~= "" and game.PrivateServerOwnerId ~= 0
+		if autoRun and not isPrivate then
+			task.spawn(function()
+				task.wait(3)
+				if not State.privateOnly then return end
+				warn("[DagonHub] Auto-joined a PUBLIC server - stopping and leaving (private servers only)")
+				if Builtin.webhookSend then
+					Builtin.webhookSend({ title = "Left a public server", color = 0xE74C3C,
+						description = LocalPlayer.Name .. " was moved into a public server after a reset/update and left it." })
+				end
+				State.farmEnabled = false
+				State.raidsEnabled = false
+				for i = 10, 1, -1 do
+					setStatus(("Public server - leaving in %ds (turn off 'Private servers only' to stay)"):format(i))
+					task.wait(1)
+					if not State.privateOnly or not State.alive then setStatus("Staying in this public server") return end
+				end
+				task.wait(1)
+				LocalPlayer:Kick("KatHub: you were moved into a public server while AFK, so it left. Rejoin your private server.")
+			end)
+		end
+	end
+	infoLine("This server").Text = if game.PrivateServerId == "" then "public"
+		elseif game.PrivateServerOwnerId == 0 then "temporary (reserved)" else "private"
 	infoLine("Re-run support").Text = queue and "yes" or "no"
 	queueRerun()
 	sectionHeader("Boats")
