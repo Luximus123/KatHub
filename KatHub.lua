@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.64.1 (dagon data scan)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.64.2 (repeat toggle fix)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6190,7 +6190,7 @@ Builtin.buildWorldBoss = function()
 				n += 1
 				if name == "WorldBossSync" and type(data) == "table" then
 					wb.inFight = data.inFight == true
-					if data.repeatOn ~= nil then wb.repeatOn = data.repeatOn == true end
+					if data.repeatOn ~= nil then wb.repeatOn = data.repeatOn == true wb.synced = true end
 					local copy = {}
 					for k, v in data do
 						if k ~= "shop" and k ~= "quests" and k ~= "kills" and k ~= "globalKills" and k ~= "medals" then copy[k] = v end
@@ -6270,7 +6270,7 @@ Builtin.buildWorldBoss = function()
 	task.spawn(function()
 		while State.alive do
 			task.wait(if wb.fast then 0.05 else 0.3)
-			if wb.on and wb.useRepeat and action and not wb.repeatOn
+			if wb.on and wb.useRepeat and action and wb.synced and not wb.repeatOn
 				and (not repeatTried or os.clock() - (wb.repeatTriedAt or 0) > 60) then
 				repeatTried = true
 				wb.repeatTriedAt = os.clock()
