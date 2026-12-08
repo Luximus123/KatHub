@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.61 (per-account autoload)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.61.1 (world boss loop)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6184,7 +6184,7 @@ Builtin.buildWorldBoss = function()
 	end
 	task.spawn(function()
 		while State.alive do
-			task.wait(2)
+			task.wait(0.3)
 			if wb.on and action and os.clock() >= wb.nextTry and not wb.inFight
 				and not State.raidActive and not (State.phase == "Fighting" and not State.fishOnly) then
 				local sentAt = os.clock()
@@ -6197,13 +6197,15 @@ Builtin.buildWorldBoss = function()
 				local msg = if wb.notifyAt >= sentAt then string.upper(wb.lastNotify) else ""
 				if string.find(msg, "KILL", 1, true) or wb.inFight then
 					local untilT = os.clock() + 120
-					while wb.inFight and os.clock() < untilT do task.wait(0.5) end
+					while wb.inFight and os.clock() < untilT do task.wait(0.2) end
 					wb.kills += 1
-					print("[DagonHub][WorldBoss] Fought the world boss (" .. wb.kills .. " this session)")
-					wb.nextTry = os.clock() + 55 * 60
+					if wb.kills % 25 == 1 then
+						print("[DagonHub][WorldBoss] Fighting the world boss (" .. wb.kills .. " fights this session)")
+					end
+					wb.nextTry = os.clock() + 0.5
 				else
 					local cd = cooldownFrom(msg)
-					wb.nextTry = os.clock() + (if cd then math.clamp(cd + 3, 10, 3700) else 60)
+					wb.nextTry = os.clock() + (if cd then math.clamp(cd + 3, 10, 3700) else 30)
 					if cd then print(("[DagonHub][WorldBoss] On cooldown - trying again in %ds"):format(cd + 3)) end
 				end
 			end
