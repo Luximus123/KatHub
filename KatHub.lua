@@ -419,7 +419,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.75.1 (once when meter full)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.75.2 (!version)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -7446,6 +7446,7 @@ Builtin.buildDiscordBot = function()
 				{ name = "`!log [name]` / `!stats [name]`", value = "Last 15 log lines / session stats", inline = false },
 				{ name = "`!hide [name]` / `!show [name]`", value = "Hide / show the KatHub menu (like RightShift)", inline = false },
 				{ name = "`!where [name]`", value = "What each account is doing right now", inline = false },
+				{ name = "`!version [name]`", value = "Which KatHub version each account is running", inline = false },
 				{ name = "`!worldboss status` / `!raids status`", value = "Boss up or back in X min / raid window, timer, done", inline = false },
 				{ name = "`!worldboss once [name]`", value = "One World Boss kill now (counts for milestones), then back to farming", inline = false },
 				{ name = "`!timer <min> <command>` / `!timers`", value = "Run a command later - `!timer 60 raids off`", inline = false },
@@ -7663,6 +7664,9 @@ Builtin.buildDiscordBot = function()
 				{ name = "Instant Tickets", value = "+" .. gained, inline = true },
 				{ name = "Version", value = SCRIPT_VERSION, inline = true },
 			})
+		elseif cmd == "version" or cmd == "v" then
+			if not isMe(words[1]) then return end
+			card(msg.id, COLORS.help, LocalPlayer.Name, "KatHub **" .. SCRIPT_VERSION .. "**")
 		elseif cmd == "where" then
 			if not isMe(words[1]) then return end
 			card(msg.id, COLORS.online, LocalPlayer.Name, nil, {
