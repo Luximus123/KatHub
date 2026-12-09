@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.78.8 (quieter world boss log)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.79 (scheduled refresh)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -7580,6 +7580,34 @@ Builtin.buildDiscordBot = function()
 			task.wait(60)
 		end
 	end)
+	local refresh = { on = true, hours = tonumber(readF2("DagonHub/refresh_hours.txt") or "") or 10 }
+	local stagger = 0
+	for i = 1, #LocalPlayer.Name do stagger += string.byte(LocalPlayer.Name, i) end
+	stagger = (stagger % 3) * 40 * 60
+	Builtin.refreshInfo = function(): (boolean, number, number)
+		local dueIn = refresh.hours * 3600 + stagger - (os.clock() - startedAt)
+		return refresh.on, refresh.hours, dueIn
+	end
+	Builtin.setRefreshHours = function(h: number)
+		refresh.hours = math.clamp(h, 1, 48)
+		pcall(function() env.writefile("DagonHub/refresh_hours.txt", tostring(refresh.hours)) end)
+	end
+	Builtin.setRefreshOn = function(on: boolean) refresh.on = on end
+	task.spawn(function()
+		while State.alive ~= false do
+			task.wait(30)
+			local due = refresh.hours * 3600 + stagger
+			if refresh.on and os.clock() - startedAt > due and State.phase ~= "Fighting"
+				and not State.raidActive and not State.pulsing then
+				Builtin.alert({ title = "Scheduled refresh", description = ("**%s** has run %dh - closing the game so Account Manager starts it fresh."):format(
+					LocalPlayer.Name, math.floor((os.clock() - startedAt) / 3600)), color = 0x95A5A6 }, false)
+				pcall(function() env.writefile(STATUS_DIR .. LocalPlayer.Name .. ".json", Http:JSONEncode(myStatus())) end)
+				task.wait(4)
+				pcall(function() game:Shutdown() end)
+				break
+			end
+		end
+	end)
 	local timers: { any } = {}
 	local function handle(msg: any)
 		if type(msg) ~= "table" or type(msg.content) ~= "string" then return end
@@ -7612,6 +7640,7 @@ Builtin.buildDiscordBot = function()
 				{ name = "💾 Configs", inline = false, value = "`!configs` `!config <cfg>` `!save <cfg>` `!autoload <cfg>`" },
 				{ name = "🖥️ PC", inline = false, value = table.concat({
 					"`!perf` - FPS / memory / ping  -  `!fps <cap>`  -  `!hide` `!show` menu",
+					"`!refresh [hours|on|off]` - restart the game every few hours before Roblox crashes",
 					"`!update` newest KatHub  -  `!rejoin <name>`  -  `!closeall confirm`",
 				}, "\n") },
 				{ name = "⏰ Alerts & timers", inline = false, value = "`!timer <min> <command>` `!timers` `!pingme [off]` `!log` `!scan`" },
@@ -7845,6 +7874,22 @@ Builtin.buildDiscordBot = function()
 		elseif cmd == "version" or cmd == "v" then
 			if not isMe(words[1]) then return end
 			card(msg.id, COLORS.help, LocalPlayer.Name, "KatHub **" .. SCRIPT_VERSION .. "**")
+		elseif cmd == "refresh" then
+			local a, who = words[1], words[2]
+			local h = tonumber(a)
+			if a ~= "on" and a ~= "off" and not h then who = a end
+			if not isMe(who) then return end
+			if h then Builtin.setRefreshHours(h) end
+			if a == "on" or a == "off" then
+				local t = toggleRegistry["Scheduled refresh"]
+				if t then t.set(a == "on") else Builtin.setRefreshOn(a == "on") end
+			end
+			local on, hours, dueIn = Builtin.refreshInfo()
+			card(msg.id, COLORS.help, LocalPlayer.Name .. " - scheduled refresh", nil, {
+				{ name = "Status", value = on and "on" or "off", inline = true },
+				{ name = "Every", value = hours .. " h", inline = true },
+				{ name = "Next", value = if not on then "-" elseif dueIn <= 0 then "as soon as it's not fighting" else ("in %dh %02dm"):format(dueIn // 3600, (dueIn % 3600) // 60), inline = true },
+			})
 		elseif cmd == "where" then
 			if not isMe(words[1]) then return end
 			card(msg.id, COLORS.online, LocalPlayer.Name, nil, {
@@ -8337,6 +8382,9 @@ Builtin.buildDiscordBot = function()
 	end)
 	createToggle("Discord commands", "Answer !tickets / !tickets <name> / !online in that channel", true, function(on)
 		cfg.on = on
+	end)
+	createToggle("Scheduled refresh", "Closes this game every few hours (default 10, staggered per account, never mid-fight) so Account Manager restarts it before Roblox gets slow or crashes", true, function(on)
+		if Builtin.setRefreshOn then Builtin.setRefreshOn(on) end
 	end)
 	createToggle("Send alerts through the bot", "Ticket / Castle / Dagon / raid messages are posted by your bot in that channel instead of the webhook", true, function(on)
 		cfg.alerts = on
