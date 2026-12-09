@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.80 (share sync)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.80.1 (share sync removed)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -3589,10 +3589,6 @@ createToggle("Fish Dagon out only", "Same loop as Master Farm, but never fights 
 	if on then setAutoFight(false, true) end
 	if not State.farmEnabled then setStatus("Stopping...") end
 end)
-createToggle("Wait for my accounts (Dagon)", "While fighting Dagon, pause for a moment whenever another of your accounts is still under 5% of the current form, so it gets that form's drops too", true, function(on)
-	State.waitForAccounts = on
-	if not on then State.holdDagon = false end
-end)
 createToggle("Fight for drops (share guard)", "Fish Dagon out only: fights until you have 6% of the bar so you still get Dagon drops, then only fishes", true, function(on)
 	State.shareGuard = on
 end)
@@ -6349,38 +6345,6 @@ Builtin.buildDagonPanel = function()
 	Builtin.dagonShare = function(): (number, number)
 		return st.myShare, st.minShare
 	end
-	local SHARE_DIR = "DagonHub/share_"
-	local lastShareWrite = 0
-	local function writeShare()
-		if os.clock() - lastShareWrite < 0.4 then return end
-		lastShareWrite = os.clock()
-		pcall(function()
-			local e: any = env5
-			e.writefile(SHARE_DIR .. LocalPlayer.Name .. ".json", game:GetService("HttpService"):JSONEncode({
-				t = os.time(), active = st.active, form = st.form, share = st.myShare, need = st.minShare,
-			}))
-		end)
-	end
-	Builtin.dagonWriteShare = writeShare
-	Builtin.dagonCurrentForm = function(): number return if st.active then st.form else 0 end
-	Builtin.dagonBehind = function(): (string?, number?)
-		if not st.active or st.myShare < (st.minShare + 0.02) then return nil, nil end
-		local strangers = {}
-		if Builtin.strangersInServer then for _, n in Builtin.strangersInServer() do strangers[string.lower(n)] = true end end
-		for _, plr in Players:GetPlayers() do
-			if plr ~= LocalPlayer and not strangers[string.lower(plr.Name)] then
-				local ok, d = pcall(function()
-					local e: any = env5
-					return game:GetService("HttpService"):JSONDecode(e.readfile(SHARE_DIR .. plr.Name .. ".json"))
-				end)
-				if ok and type(d) == "table" and d.active and tonumber(d.form) == st.form
-					and os.time() - (tonumber(d.t) or 0) <= 4 and (tonumber(d.share) or 0) < (tonumber(d.need) or 0.05) + 0.01 then
-					return plr.Name, tonumber(d.share)
-				end
-			end
-		end
-		return nil, nil
-	end
 	Builtin.dagonInfo = function(): any
 		local src = if st.active then { form = st.maxForm, name = st.maxName, share = st.myShare, minShare = st.minShare, secs = os.clock() - st.spawnedAt } else st.last
 		if not src then return nil end
@@ -6434,13 +6398,10 @@ Builtin.buildDagonPanel = function()
 						math.floor(st.last.secs), st.maxForm, st.maxName, st.myShare * 100))
 				end
 				st.form, st.samples, st.posted = 0, {}, {}
-				lastShareWrite = 0
-				task.defer(writeShare)
 				return
 			end
 			st.myShare = tonumber(data.myShare) or st.myShare
 			st.minShare = tonumber(data.minShare) or st.minShare
-			task.defer(writeShare)
 			local form = tonumber(data.formIndex) or st.form
 			if form ~= st.form then
 				if st.form > 0 then
@@ -9618,25 +9579,11 @@ local function masterLoop()
 						setAutoFight(false)
 						setStatus(("Status: Dagon up - fishing only (share %.1f%%)"):format(share * 100))
 					end
+				elseif State.fastAttack then
+					setStatus("Status: Dagon - Fast Attacking" .. where)
 				else
-					local behind, theirShare = nil, nil
-					if State.waitForAccounts ~= false and Builtin.dagonBehind then behind, theirShare = Builtin.dagonBehind() end
-					local formNow = Builtin.dagonCurrentForm and Builtin.dagonCurrentForm() or 0
-					if formNow ~= State.holdForm then State.holdForm, State.holdSince = formNow, nil end
-					if behind and (State.holdSince == nil or os.clock() - State.holdSince < 25) then
-						State.holdSince = State.holdSince or os.clock()
-						State.holdDagon = true
-						setAutoFight(false)
-						setStatus(("Status: Dagon - waiting for %s to reach 5%% (%.1f%%)"):format(behind, (theirShare or 0) * 100))
-					else
-						State.holdDagon = false
-						if State.fastAttack then
-							setStatus("Status: Dagon - Fast Attacking" .. where)
-						else
-							setAutoFight(true, reassert)
-							setStatus("Status: Dagon - Fighting" .. where)
-						end
-					end
+					setAutoFight(true, reassert)
+					setStatus("Status: Dagon - Fighting" .. where)
 				end
 			elseif State.islandUp or onIsland then
 				if State.phase == "Fighting" then
@@ -9721,7 +9668,7 @@ local function masterLoop()
 end
 local function fastAttackLoop()
 	local function shouldPulse(): boolean
-		if not State.fastAttack or State.fishOnly or State.holdDagon or not getRoot() then return false end
+		if not State.fastAttack or State.fishOnly or not getRoot() then return false end
 		if (State.farmEnabled or State.raidActive) then return State.phase == "Fighting" end
 		return isDagonSpawned() and findBossAuto() ~= nil
 	end
