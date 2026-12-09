@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.78.7 (expedition OK button)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.78.8 (quieter world boss log)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6478,7 +6478,7 @@ Builtin.buildWorldBoss = function()
 					if data.killedThisSpawn ~= nil then wb.killedThisSpawn = data.killedThisSpawn == true end
 					local copy = {}
 					for k, v in data do
-						if k ~= "shop" and k ~= "quests" and k ~= "kills" and k ~= "globalKills" and k ~= "medals" then copy[k] = v end
+						if k == "open" or k == "repeatOn" or k == "repeatChain" or k == "killedThisSpawn" then copy[k] = v end
 					end
 					local ok, j = pcall(function() return Http:JSONEncode(copy) end)
 					j = ok and j or "?"
@@ -6493,7 +6493,13 @@ Builtin.buildWorldBoss = function()
 					if string.find(up, "KILLED", 1, true) or string.find(up, "DAMAGE TO KILL", 1, true) then
 						wb.lastFightAt = os.clock()
 					end
-					print("[DagonHub][WorldBoss] " .. wb.lastNotify)
+					local upN = string.upper(wb.lastNotify)
+					local routine = string.find(upN, "DEAL 50K", 1, true) or string.find(upN, "YOU KILLED", 1, true)
+						or string.find(upN, "REPEAT IS ALREADY", 1, true)
+					wb.routineCount = (wb.routineCount or 0) + (if routine then 1 else 0)
+					if not routine or wb.routineCount % 50 == 1 then
+						print("[DagonHub][WorldBoss] " .. wb.lastNotify)
+					end
 					if Builtin.onWorldBossNotify then task.spawn(pcall, Builtin.onWorldBossNotify, wb.lastNotify) end
 				end
 			end))
