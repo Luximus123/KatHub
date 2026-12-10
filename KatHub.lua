@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.80.1 (share sync removed)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.81 (no FPS cap)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -4197,27 +4197,8 @@ createToggle("Black screen", "Fully black + stops drawing 3D - max FPS for AFK f
 end)
 do
 	local envL = getfenv() :: any
-	local CAPS = { 10, 15, 20, 30 }
-	local capIndex = 2
-	local lowOn = false
-	local focused = true
-	local customCap: number? = nil
-	local function applyCap()
-		if type(envL.setfpscap) ~= "function" then return end
-		local cap = if not lowOn then 60 elseif focused then (customCap or CAPS[capIndex]) else 8
-		pcall(envL.setfpscap, cap)
-	end
-	Builtin.setFpsCap = function(n: number): boolean
-		customCap = math.clamp(math.floor(n), 5, 240)
-		applyCap()
-		return lowOn and type(envL.setfpscap) == "function"
-	end
-	track(UserInputService.WindowFocusReleased:Connect(function() focused = false applyCap() end))
-	track(UserInputService.WindowFocused:Connect(function() focused = true applyCap() end))
-	createToggle("Low PC mode", "Caps FPS (8 when the window isn't focused) + turns on Reduce lag, Black screen, Hide players, Hide catch popups", false, function(on)
-		lowOn = on
-		if type(envL.setfpscap) ~= "function" and on then setStatus("This executor can't cap FPS - the other savers are still on") end
-		applyCap()
+	if type(envL.setfpscap) == "function" then pcall(envL.setfpscap, 60) end
+	createToggle("Low PC mode", "Turns on Reduce lag, Black screen, Hide players, Hide catch popups (FPS is left to Roblox's own setting)", false, function(on)
 		if on then
 			for _, name in { "Reduce lag", "Black screen", "Hide players & pets", "Hide catch popups" } do
 				local t = toggleRegistry[name]
@@ -4225,18 +4206,7 @@ do
 			end
 		end
 	end)
-	local row = buttonRow()
-	local capB = createButton(row, "FPS cap: " .. CAPS[capIndex], false, UDim2.fromScale(1, 0))
-	withHint(capB, "Frame cap while Low PC mode is on and the window is focused (click to change)")
-	track(capB.MouseButton1Click:Connect(function()
-		capIndex = capIndex % #CAPS + 1
-		customCap = nil
-		capB.Text = "FPS cap: " .. CAPS[capIndex]
-		applyCap()
-	end))
-	track(screenGui.Destroying:Connect(function()
-		if type(envL.setfpscap) == "function" then pcall(envL.setfpscap, 60) end
-	end))
+	Builtin.setFpsCap = nil
 end
 local battleStore: { [Instance]: { [string]: any } } = {}
 task.spawn(function()
@@ -7639,7 +7609,7 @@ Builtin.buildDiscordBot = function()
 				}, "\n") },
 				{ name = "💾 Configs", inline = false, value = "`!configs` `!config <cfg>` `!save <cfg>` `!autoload <cfg>`" },
 				{ name = "🖥️ PC", inline = false, value = table.concat({
-					"`!perf` - FPS / memory / ping  -  `!fps <cap>`  -  `!hide` `!show` menu",
+					"`!perf` - FPS / memory / ping  -  `!hide` `!show` menu",
 					"`!refresh [hours|on|off]` - restart the game every few hours before Roblox crashes",
 					"`!update` newest KatHub  -  `!rejoin <name>`  -  `!closeall confirm`",
 				}, "\n") },
@@ -8065,16 +8035,6 @@ Builtin.buildDiscordBot = function()
 				{ name = "Ping", value = ("%.0f ms"):format(ping), inline = true },
 				{ name = "Low PC mode", value = (toggleRegistry["Low PC mode"] and toggleRegistry["Low PC mode"].get()) and "on" or "off", inline = true },
 			})
-		elseif cmd == "fps" then
-			local n, who = tonumber(words[1]), words[2]
-			if not n then
-				if isLeader() then card(msg.id, COLORS.warn, "FPS cap", "`!fps <5-240> [name]` - used while Low PC mode is on") end
-				return
-			end
-			if not isMe(who) then return end
-			local active = Builtin.setFpsCap and Builtin.setFpsCap(n :: number)
-			card(msg.id, COLORS.farm, LocalPlayer.Name, ("FPS cap set to **%d**%s"):format(math.clamp(math.floor(n :: number), 5, 240),
-				if active then "" else " - it applies once Low PC mode is on (`!toggle low pc on`)"))
 		elseif cmd == "closeall" then
 			if words[1] ~= "confirm" then
 				if isLeader() then
