@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.81 (no FPS cap)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.81.1 (dungeon logging)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6011,7 +6011,7 @@ Builtin.buildTeleportTab = function()
 					table.insert(moduleNames, m.Name)
 					if string.find(u, "SEABOSS", 1, true) or string.find(u, "DAGON", 1, true)
 						or string.find(u, "SEA_BOSS", 1, true) or (string.find(u, "SEA", 1, true) and string.find(u, "BOSS", 1, true))
-						or string.find(u, "SPEED", 1, true) then
+						or string.find(u, "SPEED", 1, true) or string.find(u, "DUNGEON", 1, true) then
 						local ok, data = pcall(require, m)
 						add(("%s:\n%s"):format(m:GetFullName(), string.sub(ok and ser(data, 0, {}) or ("require failed: " .. tostring(data)), 1, 20000)))
 					end
@@ -6430,6 +6430,26 @@ Builtin.buildDagonPanel = function()
 		end
 	end)
 end
+task.spawn(function()
+	local Http = game:GetService("HttpService")
+	local last = ""
+	for _, name in { "SyncDungeonState", "DungeonNotify" } do
+		local r = findRemoteIn(ReplicatedStorage, name)
+		if r and r:IsA("RemoteEvent") then
+			track((r :: RemoteEvent).OnClientEvent:Connect(function(...)
+				local args = table.pack(...)
+				local ok, j = pcall(function() return Http:JSONEncode(args) end)
+				j = ok and j or tostring(args[1])
+				if name == "SyncDungeonState" then
+					if j == last then return end
+					last = j
+					Builtin.lastDungeonState = args[1]
+				end
+				print(("[DagonHub][Dungeon] %s: %s"):format(name, string.sub(j, 1, 1500)))
+			end))
+		end
+	end
+end)
 Builtin.buildWorldBoss = function()
 	local Http = game:GetService("HttpService")
 	local wb = { on = false, inFight = false, lastNotify = "", notifyAt = 0, nextTry = 0, kills = 0 }
