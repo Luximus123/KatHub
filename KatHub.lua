@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.82 (raids without the window)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.82.1 (Lone Reader teleport)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5479,24 +5479,45 @@ Builtin.buildTeleportTab = function()
 		{ label = "Secret Angler (when it's out)", model = "SecretAnglerNPC", at = Vector3.new(-209, 34, -40382) },
 		{ label = "Hakari (Spin)", model = "HakariNPC", at = Vector3.new(6836, 267, -54381) },
 		{ label = "Echidna", model = "Echidna NPC", at = Vector3.new(8993, 304, -60500) },
+		{ label = "Lone Reader (secret)", model = "LoneReaderNPC", match = "LONEREADER" },
 	}
-	local function findNpc(modelName: string): Instance?
+	local function findNpc(modelName: string, match: string?): Instance?
 		local npcs = workspace:FindFirstChild("NPCs")
-		return (npcs and npcs:FindFirstChild(modelName)) or workspace:FindFirstChild(modelName, true)
+		local exact = (npcs and npcs:FindFirstChild(modelName)) or workspace:FindFirstChild(modelName, true)
+		if exact or not match then return exact end
+		local function byName(root: Instance): Instance?
+			for _, m in root:GetDescendants() do
+				if m:IsA("Model") and string.find(normalize(m.Name), match, 1, true) then return m end
+			end
+			return nil
+		end
+		local hit = (npcs and byName(npcs)) or byName(workspace)
+		if hit then return hit end
+		for _, d in workspace:GetDescendants() do
+			if d:IsA("TextLabel") and string.find(normalize(d.Text), match, 1, true) then
+				local m = d:FindFirstAncestorWhichIsA("Model")
+				if m then return m end
+			end
+		end
+		return nil
 	end
 	local function goToNpc(npc: any)
 		if State.raidActive then setStatus("Can't teleport during a raid") return end
 		local root = getRoot()
 		if not root then return end
 		setStatus("Teleporting to " .. npc.label .. "...")
-		local model = findNpc(npc.model)
+		local model = findNpc(npc.model, npc.match)
+		if not model and not npc.at then
+			setStatus(npc.label .. " isn't loaded here - go near it once, or run a game scan")
+			return
+		end
 		if not model then
 			root.AssemblyLinearVelocity = Vector3.zero
 			root.Anchored = true
 			root.CFrame = CFrame.new(npc.at + Vector3.new(0, 5, 0))
 			requestStreamAround(npc.at)
 			local deadline = os.clock() + 6
-			repeat task.wait(0.25) model = findNpc(npc.model) until model or os.clock() > deadline
+			repeat task.wait(0.25) model = findNpc(npc.model, npc.match) until model or os.clock() > deadline
 			root.Anchored = false
 		end
 		local target = npc.at
