@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.81.1 (dungeon logging)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.82 (raids without the window)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -2718,18 +2718,41 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 			end
 			task.wait(0.5)
 		end
+		local preAsked: number? = nil
+		raidAlreadyDone = false
+		do
+			while os.clock() < raidBusyUntil and not State.raidStop and State.alive do task.wait(0.25) end
+			hookRaidDialog()
+			listenForBattleEnd = true
+			local askedDirect = os.clock()
+			pcall(function() start:FireServer(wantId) end)
+			local by = os.clock() + 4
+			while os.clock() < by and raidBattleStartedAt < askedDirect and not raidAlreadyDone do task.wait(0.1) end
+			if raidBattleStartedAt >= askedDirect then
+				preAsked = askedDirect
+				raidLog(("Started %s directly - no raid window"):format(wantId))
+			else
+				listenForBattleEnd = false
+			end
+		end
 		lastRaidDialog = nil
-		hookRaidDialog()
-		listenForDialog = true
-		local prompt = (npc :: Model):FindFirstChildWhichIsA("ProximityPrompt", true)
-		if prompt and type(env.fireproximityprompt) == "function" then pcall(env.fireproximityprompt, prompt) end
-		task.wait(1)
-		listenForDialog = false
+		if not preAsked and not raidAlreadyDone then
+			hookRaidDialog()
+			listenForDialog = true
+			local prompt = (npc :: Model):FindFirstChildWhichIsA("ProximityPrompt", true)
+			if prompt and type(env.fireproximityprompt) == "function" then pcall(env.fireproximityprompt, prompt) end
+			task.wait(1)
+			listenForDialog = false
+		end
 		local id = (lastRaidDialog and string.match(lastRaidDialog, "^raid_(.+)_npc$")) or wantId
 		raidLog(("Fighting %s (raid %s)"):format((npc :: Model).Name, id))
 		setStatus("Status: Raid - fighting " .. (npc :: Model).Name)
 		raidProgressLast = nil
-		raidAlreadyDone = false
+		if raidAlreadyDone then
+			raidLog(id .. " - the server says it's already defeated this raid, next one")
+			raidDoneThisCycle[id] = raidCycle or true
+			continue
+		end
 		if raidPanelSaysDefeated() then
 			raidLog(id .. " shows Defeated - already beaten this raid, next one")
 			raidDoneThisCycle[id] = raidCycle or true
@@ -2746,7 +2769,12 @@ Builtin.runRaidsNew = function(forced: boolean?): boolean
 				listenForBattleEnd = true -- listen BEFORE asking: with "Auto Hide Battle" the game reports right away
 			end
 			local askedAt = os.clock()
-			if not raidAlreadyDone then pcall(function() start:FireServer(id) end) end
+			if preAsked then
+				askedAt = preAsked
+				preAsked = nil
+			elseif not raidAlreadyDone then
+				pcall(function() start:FireServer(id) end)
+			end
 			local startedBy = os.clock() + 8
 			while os.clock() < startedBy and raidBattleStartedAt < askedAt and not raidAlreadyDone do task.wait(0.1) end
 			if raidBattleStartedAt < askedAt and not raidAlreadyDone and bossSpots[wantId] then
