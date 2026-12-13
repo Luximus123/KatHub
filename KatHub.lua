@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.82.1 (Lone Reader teleport)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.82.2 (Lone Reader spawns)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5599,6 +5599,12 @@ Builtin.buildTeleportTab = function()
 	local npcFolder = workspace:FindFirstChild("NPCs")
 	local function isSecretNpc(m: Instance): boolean
 		if string.find(string.upper(m.Name), "SECRET") then return true end
+		local nm = normalize(m.Name)
+		if string.find(nm, "LONEREADER", 1, true) then
+			local ok, cf = pcall(function() return (m :: any):GetPivot() end)
+			print("[DagonHub] Lone Reader spawned: " .. m:GetFullName() .. (if ok and cf then (" @ %d, %d, %d"):format(cf.X, cf.Y, cf.Z) else ""))
+			return true
+		end
 		for k in m:GetAttributes() do
 			if string.find(string.upper(k), "SECRET") then return true end
 		end
