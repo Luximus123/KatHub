@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.84.2 (weather data scan)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.84.3 (portal scan)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6019,6 +6019,43 @@ Builtin.buildTeleportTab = function()
 					if d:IsA("TextLabel") and n < 120 and isOnScreen(d) and d.AbsolutePosition.X > w * 0.6 and d.Text ~= "" then
 						n += 1
 						add(("%s | x=%d y=%d | %q"):format(d:GetFullName(), d.AbsolutePosition.X, d.AbsolutePosition.Y, string.sub(d.Text, 1, 80)))
+					end
+				end
+			end)
+			add("\n-- Portals (gates in the world, the portal window, remotes named Remote)")
+			pcall(function()
+				local gates = workspace:FindFirstChild("PortalModeGates")
+				if gates then
+					for _, d in gates:GetDescendants() do
+						if d:IsA("Model") or d:IsA("BasePart") or d:IsA("ProximityPrompt") or d:IsA("TouchTransmitter") then
+							local pos = ""
+							pcall(function()
+								local p = if d:IsA("BasePart") then d.Position elseif d:IsA("Model") then d:GetPivot().Position else nil
+								if p then pos = (" @ %d, %d, %d"):format(p.X, p.Y, p.Z) end
+							end)
+							local extra = ""
+							if d:IsA("ProximityPrompt") then extra = " prompt: " .. d.ObjectText .. " / " .. d.ActionText end
+							local attrs = {}
+							for k, v in d:GetAttributes() do table.insert(attrs, k .. "=" .. tostring(v)) end
+							add(d:GetFullName() .. " [" .. d.ClassName .. "]" .. pos .. extra .. (if #attrs > 0 then " {" .. table.concat(attrs, ", ") .. "}" else ""))
+						end
+					end
+				else
+					add("(no PortalModeGates folder)")
+				end
+				local pg = PlayerGui:FindFirstChild("PortalModeGui")
+				if pg then
+					for _, d in pg:GetDescendants() do
+						if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text ~= "" then
+							add(d:GetFullName() .. " | visible=" .. tostring(isOnScreen(d)) .. " | " .. string.sub(d.Text, 1, 100))
+						elseif d:IsA("GuiButton") then
+							add(d:GetFullName() .. " [" .. d.ClassName .. "] visible=" .. tostring(isOnScreen(d)))
+						end
+					end
+				end
+				for _, d in game:GetDescendants() do
+					if (d:IsA("RemoteEvent") or d:IsA("RemoteFunction")) and d.Name == "Remote" then
+						add("remote named Remote: " .. d:GetFullName())
 					end
 				end
 			end)
