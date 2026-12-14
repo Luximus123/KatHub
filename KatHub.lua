@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.83.3 (Auto dig button fix)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.84 (weather hunter)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -5119,6 +5119,12 @@ local function buildConfigTab()
 				#strangers > 0 and (" (" .. table.concat(strangers, ", ", 1, math.min(#strangers, 5)) .. ")") or "",
 				tostring(autoRun)))
 			if not (autoRun and isPublic) then return end
+			local hunting = false
+			pcall(function()
+				local d = game:GetService("HttpService"):JSONDecode(env4.readfile("DagonHub/weather_hunt_" .. LocalPlayer.Name .. ".json"))
+				hunting = type(d) == "table" and d.on == true
+			end)
+			if hunting then return end
 			if not State.privateOnly then return end
 			warn("[DagonHub] Auto-joined a PUBLIC server - stopping and leaving (private servers only)")
 			if Builtin.webhookSend then
@@ -6719,6 +6725,150 @@ Builtin.buildDigWait = function()
 		end
 	end)
 end
+Builtin.buildWeatherHunter = function()
+	local env = getfenv() :: any
+	local Http = game:GetService("HttpService")
+	local TeleportService = game:GetService("TeleportService")
+	local PATH = "DagonHub/weather_hunt_" .. LocalPlayer.Name .. ".json"
+	local hunt = { on = false, targets = {} :: { string }, visited = {} :: { [string]: number }, found = "", hops = 0, startedAt = 0 }
+	pcall(function()
+		if env.isfile(PATH) then
+			local d = Http:JSONDecode(env.readfile(PATH))
+			if type(d) == "table" then for k, v in d do hunt[k] = v end end
+		end
+	end)
+	local function save()
+		pcall(function() env.writefile(PATH, Http:JSONEncode(hunt)) end)
+	end
+	Builtin.weatherHunting = function(): boolean return hunt.on == true end
+	local weatherNow: string? = nil
+	pcall(function()
+		local r = findRemoteIn(ReplicatedStorage, "WeatherChanged")
+		if r and r:IsA("RemoteEvent") then
+			track((r :: RemoteEvent).OnClientEvent:Connect(function(id)
+				weatherNow = if id == nil or id == "" then nil else tostring(id)
+			end))
+		end
+	end)
+	local function weatherOnScreen(): string?
+		for _, sg in PlayerGui:GetChildren() do
+			if sg:IsA("ScreenGui") and sg.Enabled and sg.Name ~= GUI_NAME then
+				for _, d in sg:GetDescendants() do
+					if d:IsA("TextLabel") and d.Visible and d.Text ~= "" then
+						local t = string.gsub(d.Text, "<[^>]->", "")
+						local name = string.match(t, "^%s*%[%s*([%a][%a%s]-)%s*%]%s*$")
+						if name then return name end
+					end
+				end
+			end
+		end
+		return nil
+	end
+	local function currentWeather(): string
+		return weatherOnScreen() or weatherNow or "Clear"
+	end
+	local function matches(w: string): string?
+		local nw = normalize(w)
+		for _, t in hunt.targets do
+			local nt = normalize(t)
+			if nt ~= "" and (string.find(nw, nt, 1, true) or string.find(nt, nw, 1, true)) then return t end
+		end
+		return nil
+	end
+	local function joinLink(): string
+		return ("https://www.roblox.com/games/start?placeId=%d&gameInstanceId=%s"):format(game.PlaceId, game.JobId)
+	end
+	local cursor: string? = nil
+	local function nextServer(): string?
+		for _ = 1, 5 do
+			local url = ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Desc&limit=100%s"):format(
+				game.PlaceId, if cursor then "&cursor=" .. cursor else "")
+			local ok, body = pcall(function() return game:HttpGet(url) end)
+			if not ok then return nil end
+			local okJ, data = pcall(function() return Http:JSONDecode(body) end)
+			if not okJ or type(data) ~= "table" or type(data.data) ~= "table" then return nil end
+			cursor = data.nextPageCursor
+			local now = os.time()
+			for _, srv in data.data do
+				local id = tostring(srv.id)
+				local seen = tonumber(hunt.visited[id])
+				if id ~= game.JobId and (tonumber(srv.playing) or 0) < (tonumber(srv.maxPlayers) or 0) - 1
+					and (not seen or now - seen > 1800) then
+					return id
+				end
+			end
+			if not cursor then break end
+		end
+		return nil
+	end
+	local function hop()
+		local id = nextServer()
+		if not id then
+			print("[DagonHub][Weather] No unvisited public server found - trying again in 30 s")
+			task.wait(30)
+			return
+		end
+		hunt.visited[id] = os.time()
+		hunt.hops += 1
+		local n = 0
+		for k, t in hunt.visited do
+			n += 1
+			if os.time() - t > 3600 then hunt.visited[k] = nil end
+		end
+		save()
+		if Builtin.queueRerun then pcall(Builtin.queueRerun) end
+		print(("[DagonHub][Weather] Hopping to server %s (hop #%d)"):format(id, hunt.hops))
+		pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, id, LocalPlayer) end)
+		task.wait(20) -- if we're still here the teleport failed; the loop tries another
+	end
+	task.spawn(function()
+		task.wait(10)
+		while State.alive do
+			if hunt.on and #hunt.targets > 0 then
+				State.farmEnabled = false
+				hunt.visited[game.JobId] = os.time()
+				local w = currentWeather()
+				local hit = matches(w)
+				if hit then
+					if hunt.found ~= game.JobId then
+						hunt.found = game.JobId
+						save()
+						print(("[DagonHub][Weather] FOUND %s in server %s after %d hops"):format(w, game.JobId, hunt.hops))
+						if Builtin.alert then
+							Builtin.alert({
+								title = "Weather found: " .. w,
+								description = ("**%s** is in a public server with **%s** (%d players).\n[Join this server](%s)"):format(
+									LocalPlayer.Name, w, #Players:GetPlayers(), joinLink()),
+								color = 0x3498DB,
+							}, true)
+						end
+					end
+					task.wait(15)
+				else
+					if hunt.found == game.JobId then
+						hunt.found = ""
+						save()
+						print("[DagonHub][Weather] The weather here changed to " .. w .. " - hunting again")
+					end
+					print(("[DagonHub][Weather] %s here - not what we want (%s)"):format(w, table.concat(hunt.targets, ", ")))
+					hop()
+				end
+			else
+				task.wait(3)
+			end
+		end
+	end)
+	Builtin.setWeatherHunt = function(on: boolean, targets: { string }?)
+		hunt.on = on
+		if targets then hunt.targets = targets end
+		hunt.found = ""
+		if on then hunt.hops = 0 hunt.startedAt = os.time() end
+		save()
+	end
+	Builtin.weatherHuntInfo = function(): any
+		return { on = hunt.on, targets = hunt.targets, hops = hunt.hops, weather = currentWeather(), found = hunt.found == game.JobId }
+	end
+end
 Builtin.buildWorldBoss = function()
 	local Http = game:GetService("HttpService")
 	local wb = { on = false, inFight = false, lastNotify = "", notifyAt = 0, nextTry = 0, kills = 0 }
@@ -7720,6 +7870,7 @@ Builtin.buildDiscordBot = function()
 			server = if #strangers > 0 then "public" else "private",
 			tickets = total, up = math.floor(os.clock() - startedAt),
 			session = { dagons = dagonsDone, wb = wbNow, tickets = gained },
+			hunting = Builtin.weatherHunting ~= nil and Builtin.weatherHunting(),
 			day = day,
 		}
 	end
@@ -7774,6 +7925,8 @@ Builtin.buildDiscordBot = function()
 		local strangers = {}
 		if Builtin.strangersInServer then for _, n in Builtin.strangersInServer() do strangers[string.lower(n)] = true end end
 		if strangers[string.lower(plr.Name)] then return end
+		local okH, stH = pcall(function() return Http:JSONDecode(env.readfile(STATUS_DIR .. plr.Name .. ".json")) end)
+		if okH and type(stH) == "table" and stH.hunting then return end -- weather hunter hopping
 		task.wait(1)
 		if isLeader() then
 			Builtin.alert({ title = "Account left the server", description = ("**%s** left - Account Manager should bring it back."):format(plr.Name), color = 0xE74C3C }, true)
@@ -7903,6 +8056,7 @@ Builtin.buildDiscordBot = function()
 					"`!refresh [hours|on|off]` - restart the game every few hours before Roblox crashes",
 					"`!update` newest KatHub  -  `!rejoin <name>`  -  `!closeall confirm`",
 				}, "\n") },
+				{ name = "🌦️ Weather hunter", inline = false, value = "`!weather <account> <weather, ...>` hop public servers until found  -  `!weather <account> stop`  -  `!weather` status" },
 				{ name = "⏰ Alerts & timers", inline = false, value = "`!timer <min> <command>` `!timers` `!pingme [off]` `!log` `!scan`" },
 			})
 			return
@@ -8150,6 +8304,35 @@ Builtin.buildDiscordBot = function()
 				{ name = "Every", value = hours .. " h", inline = true },
 				{ name = "Next", value = if not on then "-" elseif dueIn <= 0 then "as soon as it's not fighting" else ("in %dh %02dm"):format(dueIn // 3600, (dueIn % 3600) // 60), inline = true },
 			})
+		elseif cmd == "weather" then
+			local who = words[1]
+			if not who or who == "status" then
+				local info = Builtin.weatherHuntInfo and Builtin.weatherHuntInfo()
+				if info and info.on then
+					card(msg.id, COLORS.items, LocalPlayer.Name .. " - weather hunt", nil, {
+						{ name = "Looking for", value = table.concat(info.targets, ", "), inline = true },
+						{ name = "Weather here", value = tostring(info.weather) .. (if info.found then " ✅" else ""), inline = true },
+						{ name = "Servers checked", value = tostring(info.hops), inline = true },
+					})
+				elseif isLeader() then
+					card(msg.id, COLORS.help, "Weather hunter", "No account is hunting.\nStart: `!weather <account> <weather>` - e.g. `!weather this typhoon` or `!weather this typhoon, blood moon`\nStop: `!weather <account> stop`")
+				end
+				return
+			end
+			if string.sub(me, 1, #who) ~= who or who == "all" then return end
+			local rest3 = string.match(text, "^!weather%s+%S+%s+(.+)$")
+			if not rest3 or rest3 == "stop" or rest3 == "off" then
+				if Builtin.setWeatherHunt then Builtin.setWeatherHunt(false) end
+				card(msg.id, COLORS.farm, LocalPlayer.Name, "Stopped the weather hunt. Use `!rejoin` or Account Manager to bring it back to your private server.")
+				return
+			end
+			local targets = {}
+			for t in string.gmatch(rest3, "[^,]+") do
+				t = string.gsub(string.gsub(t, "^%s+", ""), "%s+$", "")
+				if t ~= "" then table.insert(targets, t) end
+			end
+			if Builtin.setWeatherHunt then Builtin.setWeatherHunt(true, targets) end
+			card(msg.id, COLORS.items, LocalPlayer.Name, ("Hunting public servers for **%s**. I'll ping you with a join link when I find it."):format(table.concat(targets, ", ")))
 		elseif cmd == "where" then
 			if not isMe(words[1]) then return end
 			card(msg.id, COLORS.online, LocalPlayer.Name, nil, {
@@ -8642,6 +8825,7 @@ Builtin.buildDiscordBot = function()
 end
 buildWebhook()
 Builtin.buildDiscordBot()
+Builtin.buildWeatherHunter()
 buildConfigTab()
 selectTab(1)
 local scanning = false
