@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.87.1 (portal start crash fix)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.87.2 (nightmare stop on loss)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -7254,6 +7254,13 @@ Builtin.buildPortalFarm = function()
 		local count = 1
 		for _, plr in party do if inside(plr) then count += 1 end end
 		print(("[DagonHub][Portal] Starting %s with %d/%d of your accounts inside"):format(item, count, #party + 1))
+		if pf.stopNightmare then
+			local nightmare = string.find(item, "nightmare", 1, true) ~= nil
+			local r = ReplicatedStorage:FindFirstChild("PortalMode")
+			fire(r and r:FindFirstChild("Remote"), { op = "stopOnLoss", on = nightmare })
+			print("[DagonHub][Portal] Stop Auto On Loss " .. (if nightmare then "ON (Nightmare)" else "OFF"))
+			task.wait(0.3)
+		end
 		for attempt = 1, 5 do
 			if not inRun() then joinGate(gate :: Model) end
 			local asked = os.clock()
@@ -7423,6 +7430,10 @@ Builtin.buildPortalFarm = function()
 			State.farmEnabled = State.masterToggle == true or State.fishOnly == true
 		end
 	end)
+	createToggle("Stop on loss for Nightmare only", "Before starting a portal: Nightmare portal = Stop Auto On Loss ON, normal portal = OFF", true, function(on)
+		pf.stopNightmare = on
+	end)
+	pf.stopNightmare = true
 	local doingLine = infoLine("Doing")
 	local statsLine = infoLine("Bosses / opened / runs")
 	sectionHeader("Portals to use (also which ones to join)")
