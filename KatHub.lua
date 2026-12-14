@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.87 (Portals tab)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.87.1 (portal start crash fix)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -7127,6 +7127,7 @@ Builtin.buildPortalFarm = function()
 	local function heartbeat()
 		pcall(function() env.writefile("DagonHub/portal_on_" .. LocalPlayer.Name .. ".txt", tostring(os.time())) end)
 	end
+	local wantsWorld: (string, string) -> boolean
 	local partyWorld = "" -- world of the portal being opened (accounts that turned it off aren't waited for)
 	local function partyAccounts(): { Player }
 		local out = {}
@@ -7176,7 +7177,7 @@ Builtin.buildPortalFarm = function()
 		end)
 		return if ok and type(d) == "table" then d else {}
 	end
-	local function wantsWorld(name: string, world: string): boolean
+	wantsWorld = function(name: string, world: string): boolean
 		local pk = picksOf(name)
 		local seen = false
 		for id, on in pk do
@@ -7304,7 +7305,11 @@ Builtin.buildPortalFarm = function()
 		local name = b[1]
 		local m = npcModel(name)
 		local spot = Vector3.new(b[2], b[3], b[4])
-		local part = m and bossRoot(m)
+		local part: BasePart? = nil
+		pcall(function()
+			local hrp = m and (m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart or m:FindFirstChildWhichIsA("BasePart", true))
+			if hrp and hrp:IsA("BasePart") then part = hrp end
+		end)
 		local bossPos = if part then part.Position else spot
 		setStatus("Status: Portal farm - fighting " .. name)
 		print("[DagonHub][Portal] Fighting " .. name .. " on every difficulty")
