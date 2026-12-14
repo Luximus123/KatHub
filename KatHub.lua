@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.83.2 (press Auto dig)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.83.3 (Auto dig button fix)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6581,6 +6581,7 @@ Builtin.buildDigWait = function()
 			print("[DagonHub][Dig] Shovel out")
 		end
 	end
+	local autoLabel: Instance? = nil
 	local function autoButton(): GuiButton?
 		for _, sg in PlayerGui:GetChildren() do
 			if sg:IsA("ScreenGui") and sg.Enabled then
@@ -6590,9 +6591,13 @@ Builtin.buildDigWait = function()
 				end
 				if isDig then
 					for _, d in sg:GetDescendants() do
-						if d:IsA("GuiButton") and isOnScreen(d) then
-							local t = string.upper(getText(d) or "")
-							if string.find(t, "AUTO:", 1, true) then return d end
+						if (d:IsA("TextLabel") or d:IsA("TextButton")) and isOnScreen(d)
+							and string.find(string.upper(d.Text), "AUTO:", 1, true) then
+							local b = if d:IsA("GuiButton") then d else d:FindFirstAncestorWhichIsA("GuiButton")
+							if b then
+								autoLabel = d
+								return b :: GuiButton
+							end
 						end
 					end
 				end
@@ -6606,7 +6611,8 @@ Builtin.buildDigWait = function()
 		if os.clock() - lastAutoPress < 2 or os.clock() - lastAutoCheck < 3 then return end
 		lastAutoCheck = os.clock()
 		local b = autoButton()
-		if b and string.find(string.upper(getText(b) or ""), "OFF", 1, true) then
+		local txt = if autoLabel then string.upper((autoLabel :: any).Text) else ""
+		if b and string.find(txt, "OFF", 1, true) then
 			lastAutoPress = os.clock()
 			clickAnywhere(b)
 			print("[DagonHub][Dig] Pressed Auto dig")
