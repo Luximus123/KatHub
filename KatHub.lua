@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.87.2 (nightmare stop on loss)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.87.3 (portal team)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6349,12 +6349,13 @@ Builtin.buildTeams = function()
 	local env = getfenv() :: any
 	local PATH = "DagonHub/teams.json"
 	local Http = game:GetService("HttpService")
-	local teams = { dagon = 0, raid = 0 } -- 0 = don't change
+	local teams = { dagon = 0, raid = 0, portal = 0 } -- 0 = don't change
 	pcall(function()
 		if type(env.isfile) == "function" and env.isfile(PATH) then
 			local t = Http:JSONDecode(env.readfile(PATH))
 			teams.dagon = tonumber(t.dagon) or 0
 			teams.raid = tonumber(t.raid) or 0
+			teams.portal = tonumber(t.portal) or 0
 		end
 	end)
 	local function save() pcall(function() env.writefile(PATH, Http:JSONEncode(teams)) end) end
@@ -6397,6 +6398,7 @@ Builtin.buildTeams = function()
 	end
 	slotButton("dagon", "Dagon")
 	slotButton("raid", "Raid")
+	Builtin.teamSlotButton = slotButton
 end
 Builtin.buildTeams()
 Builtin.buildDagonPanel = function()
@@ -7349,6 +7351,7 @@ Builtin.buildPortalFarm = function()
 			if os.clock() - lastBeat > 10 then lastBeat = os.clock() heartbeat() end
 			if os.clock() - lastItems > 60 then lastItems = os.clock() requestItems() end
 			if State.raidActive then continue end
+			if Builtin.useTeam then Builtin.useTeam("portal") end -- your Portal farm team (does nothing if already on it)
 			if inRun() then
 				if not wasInRun then wasInRun = true pf.runs += 1 print("[DagonHub][Portal] In a portal run") end
 				pf.status = "in a portal run"
@@ -7430,6 +7433,7 @@ Builtin.buildPortalFarm = function()
 			State.farmEnabled = State.masterToggle == true or State.fishOnly == true
 		end
 	end)
+	if Builtin.teamSlotButton then Builtin.teamSlotButton("portal", "Portal farm") end
 	createToggle("Stop on loss for Nightmare only", "Before starting a portal: Nightmare portal = Stop Auto On Loss ON, normal portal = OFF", true, function(on)
 		pf.stopNightmare = on
 	end)
