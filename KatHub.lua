@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.83.1 (shovel + auto dig)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.83.2 (press Auto dig)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6581,6 +6581,35 @@ Builtin.buildDigWait = function()
 			print("[DagonHub][Dig] Shovel out")
 		end
 	end
+	local function autoButton(): GuiButton?
+		for _, sg in PlayerGui:GetChildren() do
+			if sg:IsA("ScreenGui") and sg.Enabled then
+				local isDig = false
+				for _, d in sg:GetDescendants() do
+					if d:IsA("TextLabel") and string.find(string.upper(d.Text), "DIGS:", 1, true) and isOnScreen(d) then isDig = true break end
+				end
+				if isDig then
+					for _, d in sg:GetDescendants() do
+						if d:IsA("GuiButton") and isOnScreen(d) then
+							local t = string.upper(getText(d) or "")
+							if string.find(t, "AUTO:", 1, true) then return d end
+						end
+					end
+				end
+			end
+		end
+		return nil
+	end
+	local lastAutoPress = 0
+	local function ensureAutoDig()
+		if os.clock() - lastAutoPress < 2 then return end
+		local b = autoButton()
+		if b and string.find(string.upper(getText(b) or ""), "OFF", 1, true) then
+			lastAutoPress = os.clock()
+			clickAnywhere(b)
+			print("[DagonHub][Dig] Pressed Auto dig")
+		end
+	end
 	local function equipBest()
 		refreshState()
 		local owned = dig.state and dig.state.shovels
@@ -6658,6 +6687,7 @@ Builtin.buildDigWait = function()
 					print("[DagonHub][Dig] Digging at Twin Beaches (Auto dig on)")
 				end
 				holdShovel()
+				ensureAutoDig() -- and the dig bar's Auto switched on
 				local root = getRoot()
 				if root and (root.Position - DIG_SPOT).Magnitude > 60 then
 					dig.mode = "moving" -- got moved away: go back next tick
