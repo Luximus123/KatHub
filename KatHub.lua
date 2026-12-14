@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.84.1 (nonstop weather scout)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.84.2 (weather data scan)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6022,6 +6022,20 @@ Builtin.buildTeleportTab = function()
 					end
 				end
 			end)
+			add("\n-- Weather state (RequestWeatherState)")
+			pcall(function()
+				local r = findRemoteIn(game:GetService("ReplicatedStorage"), "RequestWeatherState")
+				if r and r:IsA("RemoteFunction") then
+					local res = (r :: RemoteFunction):InvokeServer()
+					add("reply: " .. string.sub(game:GetService("HttpService"):JSONEncode(res), 1, 4000))
+				elseif r and r:IsA("RemoteEvent") then
+					local ev = r :: RemoteEvent
+					ev:FireServer()
+					add("(RemoteEvent - fired; the answer arrives as WeatherChanged in the log)")
+				else
+					add("(not found)")
+				end
+			end)
 			add("\n-- Any text mentioning CARD (labels + buttons, shown or not)")
 			pcall(function()
 				local n = 0
@@ -6072,7 +6086,7 @@ Builtin.buildTeleportTab = function()
 					table.insert(moduleNames, m.Name)
 					if string.find(u, "SEABOSS", 1, true) or string.find(u, "DAGON", 1, true)
 						or string.find(u, "SEA_BOSS", 1, true) or (string.find(u, "SEA", 1, true) and string.find(u, "BOSS", 1, true))
-						or string.find(u, "SPEED", 1, true) or string.find(u, "DUNGEON", 1, true) then
+						or string.find(u, "SPEED", 1, true) or string.find(u, "DUNGEON", 1, true) or string.find(u, "WEATHER", 1, true) then
 						local ok, data = pcall(require, m)
 						add(("%s:\n%s"):format(m:GetFullName(), string.sub(ok and ser(data, 0, {}) or ("require failed: " .. tostring(data)), 1, 20000)))
 					end
