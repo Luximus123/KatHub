@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.85.1 (portal farm fixes)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.85.2 (boss fights without the window)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -7227,29 +7227,7 @@ Builtin.buildPortalFarm = function()
 		m = m or npcModel(name)
 		left = cooldownLeft(m)
 		if left then readyAt[name] = os.time() + left + 2 return false end
-		local id = bossIds[name]
-		if not id then
-			local prompt = m and m:FindFirstChildWhichIsA("ProximityPrompt", true)
-			if prompt and type(env.fireproximityprompt) == "function" and type(env.hookmetamethod) == "function" then
-				hookRaidDialog()
-				lastRaidDialog = nil
-				listenForDialog = true
-				pcall(env.fireproximityprompt, prompt)
-				local by = os.clock() + 2
-				while not lastRaidDialog and os.clock() < by do task.wait(0.1) end
-				listenForDialog = false
-				if lastRaidDialog and string.sub(lastRaidDialog, 1, 5) == "boss_" then
-					id = lastRaidDialog
-					bossIds[name] = id :: string
-					pcall(function() env.writefile(IDS_PATH, Http:JSONEncode(bossIds)) end)
-					print("[DagonHub][Portal] " .. name .. " id: " .. tostring(id))
-				end
-			end
-			id = id or guessId(name)
-		else
-			fire(remote("OpenNPCDialog"), id)
-		end
-		task.wait(1.5)
+		local id = bossIds[name] or guessId(name)
 		hookReplies()
 		listenAll = os.clock() + 5
 		print(("[DagonHub][Portal] StartNPCBattle(%s) - remote %s"):format(tostring(id), tostring(remote("StartNPCBattle") and remote("StartNPCBattle"):GetFullName())))
