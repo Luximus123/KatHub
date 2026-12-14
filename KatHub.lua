@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.85.3 (portals first)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.86 (every boss difficulty)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -7212,47 +7212,43 @@ Builtin.buildPortalFarm = function()
 	local function guessId(name: string): string
 		return "boss_" .. string.gsub(string.lower(name), "%s+", "_")
 	end
+	local DIFFS = { "easy", "medium", "hard", "extreme", "nightmare" }
+	local function idsFor(name: string): { string }
+		local base = string.gsub(string.lower(name), "%s+", "_")
+		local out = { base, "boss_" .. base }
+		if string.find(base, "_", 1, true) then
+			local squished = string.gsub(base, "_", "")
+			table.insert(out, squished)
+			table.insert(out, "boss_" .. squished)
+		end
+		return out
+	end
 	local function fightBoss(b: any): boolean
 		local name = b[1]
 		local m = npcModel(name)
-		local left = cooldownLeft(m)
-		if left then readyAt[name] = os.time() + left + 2 return false end
 		local spot = Vector3.new(b[2], b[3], b[4])
 		local part = m and bossRoot(m)
 		local bossPos = if part then part.Position else spot
 		setStatus("Status: Portal farm - fighting " .. name)
-		print("[DagonHub][Portal] Going to " .. name)
+		print("[DagonHub][Portal] Fighting " .. name .. " on every difficulty")
 		tp(bossPos + Vector3.new(0, 2, 6), bossPos)
 		task.wait(0.6)
-		m = m or npcModel(name)
-		left = cooldownLeft(m)
-		if left then readyAt[name] = os.time() + left + 2 return false end
-		local id = bossIds[name] or guessId(name)
+		local setDiff, start = remote("SetNPCDifficulty"), remote("StartNPCBattle")
 		hookReplies()
-		listenAll = os.clock() + 5
-		print(("[DagonHub][Portal] StartNPCBattle(%s) - remote %s"):format(tostring(id), tostring(remote("StartNPCBattle") and remote("StartNPCBattle"):GetFullName())))
-		fire(remote("StartNPCBattle"), id)
-		task.delay(5, function()
-			if not cooldownLeft(npcModel(name)) and pf.on then fire(remote("StartNPCBattle"), id) end
-		end)
-		local by = os.clock() + 45
-		while os.clock() < by and pf.on and State.alive do
-			task.wait(1)
-			left = cooldownLeft(npcModel(name))
-			if left then
-				readyAt[name] = os.time() + left + 2
-				fails[name] = nil
-				pf.kills += 1
-				print(("[DagonHub][Portal] Beat %s (back in %ds)"):format(name, left))
-				return true
-			end
+		for _, diff in DIFFS do
+			if not pf.on or not State.alive then return false end
 			if #openGates() > 0 and not inRun() then return false end
+			for _, id in idsFor(name) do
+				fire(setDiff, id, diff)
+				task.wait(0.2)
+				fire(start, id)
+			end
+			listenAll = os.clock() + 2
+			task.wait(4.5)
 		end
-		fails[name] = (fails[name] or 0) + 1
-		local backoff = ({ 180, 600, 1800 })[math.min(fails[name], 3)]
-		readyAt[name] = os.time() + backoff
-		print(("[DagonHub][Portal] %s didn't go down (can't afford it / lost?) - trying again in %d min"):format(name, backoff // 60))
-		return false
+		readyAt[name] = os.time() + 600 + 5
+		pf.kills += 1
+		return true
 	end
 	task.spawn(function()
 		local lastBeat, lastItems = 0, 0
