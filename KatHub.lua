@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.86.2 (portal start fix)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.86.3 (portal join fix)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6950,7 +6950,7 @@ end
 Builtin.buildPortalFarm = function()
 	local env = getfenv() :: any
 	local Http = game:GetService("HttpService")
-	local pf = { on = false, mode = "idle", kills = 0, runs = 0, opened = 0, status = "off" }
+	local pf = { on = false, mode = "idle", kills = 0, runs = 0, opened = 0, status = "off", launched = {} :: { [number]: any } }
 	local BOSSES = {
 		{ "Goku", -50901, -14, -731 }, { "Vegeta", -50867, -13, -730 }, { "Frieza", -50857, -13, -708 },
 		{ "Naruto", -561, 1315, 12233 }, { "Kakashi", -517, 1315, 12255 }, { "Pain", -476, 1315, 12243 },
@@ -6989,6 +6989,11 @@ Builtin.buildPortalFarm = function()
 			if r:IsA("RemoteEvent") and not skip[r.Name] then
 				track((r :: RemoteEvent).OnClientEvent:Connect(function(...)
 					local first = ...
+					if type(first) == "table" and first.op == "launch" and first.userId then
+						pf.launched[tonumber(first.userId) or 0] = { gate = tostring(first.gateName), at = os.clock() }
+						local who = Players:GetPlayerByUserId(tonumber(first.userId) or 0)
+						print(("[DagonHub][Portal] %s went through %s"):format(who and who.Name or tostring(first.userId), tostring(first.gateName)))
+					end
 					if type(first) == "table" and first.op == "toast" and type(first.text) == "string" then
 						pf.lastToast = first.text
 						pf.toastAt = os.clock()
@@ -7079,30 +7084,42 @@ Builtin.buildPortalFarm = function()
 		return hrp ~= nil and hrp:IsA("BasePart") and nearArena(hrp.Position)
 	end
 	local function inRun(): boolean return playerInRun(LocalPlayer) end
+	local function wentThrough(plr: Player, gateName: string, since: number): boolean
+		local l = pf.launched[plr.UserId]
+		return l ~= nil and l.gate == gateName and l.at >= since
+	end
 	local badRuns: { [string]: boolean } = {} -- gates we couldn't get into (already started)
 	local function joinGate(g: Model): boolean
 		local trig = g:FindFirstChild("TravelTrigger")
 		if not (trig and trig:IsA("BasePart")) then return false end
+		local since = os.clock()
 		setStatus("Status: Portal - walking into " .. tostring(g:GetAttribute("World") or g.Name))
-		for _ = 1, 3 do
+		print("[DagonHub][Portal] Walking into " .. g.Name)
+		task.wait(math.random() * 1.5) -- don't all step in at the same moment
+		local by = os.clock() + 45
+		while os.clock() < by and State.alive and g.Parent do
+			if wentThrough(LocalPlayer, g.Name, since) then
+				task.wait(1.5)
+				print("[DagonHub][Portal] In through " .. g.Name)
+				return true
+			end
+			local root = getRoot()
+			if root and inRun() and (root.Position - trig.Position).Magnitude > 300 then
+				task.wait(1.5)
+				if inRun() then return true end
+			end
 			tp(trig.Position)
 			if type(env.firetouchinterest) == "function" then
-				local root = getRoot()
+				root = getRoot()
 				if root then
 					pcall(env.firetouchinterest, root, trig, 0)
 					task.wait(0.1)
 					pcall(env.firetouchinterest, root, trig, 1)
 				end
 			end
-			local by = os.clock() + 6
-			while os.clock() < by do
-				if inRun() and (getRoot() and (getRoot().Position - trig.Position).Magnitude > 300) then
-					task.wait(1.5)
-					if inRun() then return true end
-				end
-				task.wait(0.25)
-			end
+			task.wait(2 + math.random())
 		end
+		print("[DagonHub][Portal] Couldn't get through " .. g.Name)
 		return false
 	end
 	local function heartbeat()
@@ -7186,6 +7203,11 @@ Builtin.buildPortalFarm = function()
 			return false
 		end
 		pf.opened += 1
+		local openedAt = os.clock() - 1
+		local gateName = (gate :: Model).Name
+		local function inside(plr: Player): boolean
+			return wentThrough(plr, gateName, openedAt) or playerInRun(plr)
+		end
 		if not joinGate(gate :: Model) then
 			print("[DagonHub][Portal] Couldn't walk into the gate I opened")
 			dropLock()
@@ -7195,18 +7217,19 @@ Builtin.buildPortalFarm = function()
 		while State.alive and pf.on and os.clock() < waitUntil do
 			heartbeat()
 			local party = partyAccounts()
-			local inside, names = 0, {}
+			local names = {}
+			local n = 0
 			for _, plr in party do
-				if playerInRun(plr) then inside += 1 else table.insert(names, plr.Name) end
+				if inside(plr) then n += 1 else table.insert(names, plr.Name) end
 			end
-			if inside >= #party then break end
-			setStatus(("Status: Portal - waiting for %s to join (%d/%d in)"):format(table.concat(names, ", "), inside + 1, #party + 1))
+			if n >= #party then break end
+			setStatus(("Status: Portal - waiting for %s to join (%d/%d in)"):format(table.concat(names, ", "), n + 1, #party + 1))
 			task.wait(1)
 		end
 		local party = partyAccounts()
-		local inside = 1
-		for _, plr in party do if playerInRun(plr) then inside += 1 end end
-		print(("[DagonHub][Portal] Starting %s with %d/%d of your accounts inside"):format(item, inside, #party + 1))
+		local count = 1
+		for _, plr in party do if inside(plr) then count += 1 end end
+		print(("[DagonHub][Portal] Starting %s with %d/%d of your accounts inside"):format(item, count, #party + 1))
 		for attempt = 1, 5 do
 			if not inRun() then joinGate(gate :: Model) end
 			local asked = os.clock()
@@ -7281,7 +7304,7 @@ Builtin.buildPortalFarm = function()
 		pf.kills += 1
 		return true
 	end
-	task.spawn(function()
+	local function runLoop()
 		local lastBeat, lastItems = 0, 0
 		local wasInRun = false
 		while State.alive do
@@ -7337,6 +7360,15 @@ Builtin.buildPortalFarm = function()
 				for _, b in BOSSES do soonest = math.min(soonest, readyAt[b[1]] or 0) end
 				pf.status = ("all bosses on cooldown (next in %ds)"):format(math.max(0, soonest - now))
 				setStatus("Status: Portal farm - " .. pf.status)
+				task.wait(2)
+			end
+		end
+	end
+	task.spawn(function()
+		while State.alive do
+			local ok, err = pcall(runLoop)
+			if not ok then
+				print("[DagonHub][Portal] Loop error (restarting): " .. tostring(err))
 				task.wait(2)
 			end
 		end
