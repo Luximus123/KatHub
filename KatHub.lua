@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.82.2 (Lone Reader spawns)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.83 (dig while waiting)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6367,6 +6367,7 @@ Builtin.buildDagonPanel = function()
 		return ("%d / %d / %d / %d  (Toji %d%% of %d)"):format(tally[1], tally[2], tally[3], tally[4],
 			math.floor(tally[4] / total * 100 + 0.5), total)
 	end
+	Builtin.dagonActive = function(): boolean return st.active == true end
 	Builtin.dagonShare = function(): (number, number)
 		return st.myShare, st.minShare
 	end
@@ -6505,6 +6506,162 @@ task.spawn(function()
 		end
 	end
 end)
+Builtin.buildDigWait = function()
+	local digAction = findRemoteIn(ReplicatedStorage, "DigAction")
+	local digShop = findRemoteIn(ReplicatedStorage, "DigShop")
+	local digGet = findRemoteIn(ReplicatedStorage, "DigGetState")
+	local digUpdate = findRemoteIn(ReplicatedStorage, "DigUpdate")
+	local DIG_SPOT = Vector3.new(-6008, 23.4, -40586)
+	local dig = { on = false, state = nil :: any, digging = false, mode = "idle", digs = 0, lastResult = 0, equippedOnce = false }
+	if digUpdate and digUpdate:IsA("RemoteEvent") then
+		track((digUpdate :: RemoteEvent).OnClientEvent:Connect(function(kind, data)
+			if kind == "State" and type(data) == "table" then
+				dig.state = data
+				dig.digging = data.digging == true
+			elseif kind == "DigStart" then
+				dig.digging = true
+			elseif kind == "DigResult" then
+				dig.digging = false
+				dig.digs += 1
+				dig.lastResult = os.clock()
+			end
+		end))
+	end
+	local function fireDig(...)
+		local args = table.pack(...)
+		pcall(function()
+			if digAction and digAction:IsA("RemoteEvent") then (digAction :: RemoteEvent):FireServer(table.unpack(args, 1, args.n)) end
+		end)
+	end
+	local function refreshState()
+		pcall(function()
+			if digGet and digGet:IsA("RemoteFunction") then
+				local st = (digGet :: RemoteFunction):InvokeServer()
+				if type(st) == "table" then dig.state = st end
+			end
+		end)
+	end
+	local function shovelScore(id: string): number
+		local score = 0
+		pcall(function()
+			local mod = ReplicatedStorage:FindFirstChild("DigData", true)
+			local data = mod and mod:IsA("ModuleScript") and require(mod) :: any
+			local function look(t: any, depth: number): any
+				if type(t) ~= "table" or depth > 3 then return nil end
+				if type(t[id]) == "table" then return t[id] end
+				for _, v in t do
+					local r = look(v, depth + 1)
+					if r then return r end
+				end
+				return nil
+			end
+			local info = data and look(data, 0)
+			if type(info) == "table" then
+				local luck = tonumber(info.luck or info.Luck) or 0
+				local speed = tonumber(info.speed or info.Speed or info.digSpeed) or 0
+				local power = tonumber(info.power or info.tier or info.rank or info.order) or 0
+				score = luck * 100 + speed * 10 + power
+			end
+		end)
+		if score > 0 then return score end
+		if string.find(id, "secret", 1, true) then return 1e6 end
+		local n = tonumber(string.match(id, "(%d+)$"))
+		return if n then n * 10 else 1
+	end
+	local function equipBest()
+		refreshState()
+		local owned = dig.state and dig.state.shovels
+		if type(owned) ~= "table" then return end
+		local best, bestScore = nil, -1
+		for id, has in owned do
+			if has and type(id) == "string" then
+				local sc = shovelScore(id)
+				if sc > bestScore then best, bestScore = id, sc end
+			end
+		end
+		if best and best ~= dig.state.equippedShovel then
+			pcall(function()
+				if digShop and digShop:IsA("RemoteFunction") then (digShop :: RemoteFunction):InvokeServer("EquipShovel", best) end
+			end)
+			print("[DagonHub][Dig] Equipped the best shovel: " .. best)
+		end
+	end
+	local function dagonUp(): boolean
+		return Builtin.dagonActive ~= nil and Builtin.dagonActive()
+	end
+	local function goDig()
+		local root = getRoot()
+		if not root then return end
+		if (root.Position - DIG_SPOT).Magnitude > 60 then
+			setStatus("Status: going to Twin Beaches to dig")
+			if Builtin.goToIsland then pcall(Builtin.goToIsland, "Twin Beaches") end
+			task.wait(1.5)
+			root = getRoot()
+			if not root then return end
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.CFrame = CFrame.new(DIG_SPOT + Vector3.new(0, 4, 0))
+			task.wait(1)
+		end
+	end
+	task.spawn(function()
+		local dagonGoneAt = 0
+		while State.alive do
+			task.wait(0.5)
+			if not dig.on then
+				if dig.mode == "digging" then fireDig("Auto", false) end
+				dig.mode = "idle"
+				continue
+			end
+			if State.raidActive then continue end
+			if dagonUp() then
+				dagonGoneAt = 0
+				if dig.mode ~= "dagon" then
+					fireDig("Auto", false)
+					dig.mode = "dagon"
+					State.farmEnabled = true
+					State.farmStartedAt = os.clock()
+					print("[DagonHub][Dig] Dagon is up - off to fight it")
+				end
+			else
+				if dig.mode == "dagon" then
+					dagonGoneAt = if dagonGoneAt == 0 then os.clock() else dagonGoneAt
+					if os.clock() - dagonGoneAt < 4 then continue end
+					State.farmEnabled = false
+					print("[DagonHub][Dig] Dagon done - back to digging")
+				end
+				if dig.mode ~= "digging" then
+					State.farmEnabled = false
+					goDig()
+					equipBest()
+					fireDig("Auto", true)
+					dig.mode = "digging"
+					dig.lastResult = os.clock()
+				end
+				local root = getRoot()
+				if root and (root.Position - DIG_SPOT).Magnitude > 60 then
+					dig.mode = "moving" -- got moved away: walk back next tick
+				elseif not dig.digging then
+					fireDig("Start", (if root then root.Position - Vector3.new(0, 3, 0) else DIG_SPOT))
+				end
+				if os.clock() - dig.lastResult > 20 then
+					dig.lastResult = os.clock()
+					dig.mode = "moving" -- nothing dug for 20 s: re-place and re-equip
+				end
+				setStatus(("Status: digging at Twin Beaches (%d digs) - waiting for Dagon"):format(dig.digs))
+			end
+		end
+	end)
+	content = farmPage
+	createToggle("Dig while waiting for Dagon", "Digs at Twin Beaches with your best shovel; fights each Dagon with Master Farm, then goes back to digging. Leave Master Farm off - this runs it", false, function(on)
+		dig.on = on
+		if on then
+			dig.mode = "idle"
+		else
+			fireDig("Auto", false)
+			if dig.mode == "digging" then State.farmEnabled = State.masterToggle == true or State.fishOnly == true end
+		end
+	end)
+end
 Builtin.buildWorldBoss = function()
 	local Http = game:GetService("HttpService")
 	local wb = { on = false, inFight = false, lastNotify = "", notifyAt = 0, nextTry = 0, kills = 0 }
@@ -6899,6 +7056,7 @@ end
 Builtin.buildPopupCloser()
 Builtin.buildWorldBoss()
 Builtin.buildDagonPanel()
+Builtin.buildDigWait()
 local function buildWebhook()
 	local env = getfenv() :: any
 	local Http = game:GetService("HttpService")
@@ -7677,7 +7835,7 @@ Builtin.buildDiscordBot = function()
 				}, "\n") },
 				{ name = "🎣 Farm", inline = false, value = table.concat({
 					"`!start` `!stop` `!restart` - Master Farm on / off / restart loop",
-					"`!raids on|off` `!worldboss on|off|once` `!fishonly on|off`",
+					"`!raids on|off` `!worldboss on|off|once` `!fishonly on|off` `!dig on|off`",
 					"`!priority dagon|raids` `!raidorder [<raid> up|down|top]`",
 					"`!team [dagon|raid <1-4>]` `!mine on|off` `!ore <ore> on|off`",
 					"`!toggle <setting> on|off` `!toggles`",
@@ -7834,7 +7992,7 @@ Builtin.buildDiscordBot = function()
 					{ name = "In a raid now", value = State.raidActive and "yes" or "no", inline = true },
 				})
 			end
-		elseif cmd == "toggle" or cmd == "raids" or cmd == "worldboss" or cmd == "fishonly" then
+		elseif cmd == "toggle" or cmd == "raids" or cmd == "worldboss" or cmd == "fishonly" or cmd == "dig" then
 			local query, state, who
 			if cmd == "toggle" then
 				local idx = table.find(words, "on") or table.find(words, "off")
@@ -7843,7 +8001,7 @@ Builtin.buildDiscordBot = function()
 					state, who = words[idx], words[idx + 1]
 				end
 			else
-				local SHORT = { raids = "auto raids", worldboss = "auto world boss", fishonly = "fish dagon out only" }
+				local SHORT = { raids = "auto raids", worldboss = "auto world boss", fishonly = "fish dagon out only", dig = "dig while waiting for dagon" }
 				query = SHORT[cmd]
 				state, who = words[1], words[2]
 			end
