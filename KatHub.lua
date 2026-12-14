@@ -6601,8 +6601,10 @@ Builtin.buildDigWait = function()
 		return nil
 	end
 	local lastAutoPress = 0
+	local lastAutoCheck = 0
 	local function ensureAutoDig()
-		if os.clock() - lastAutoPress < 2 then return end
+		if os.clock() - lastAutoPress < 2 or os.clock() - lastAutoCheck < 3 then return end
+		lastAutoCheck = os.clock()
 		local b = autoButton()
 		if b and string.find(string.upper(getText(b) or ""), "OFF", 1, true) then
 			lastAutoPress = os.clock()
