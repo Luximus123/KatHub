@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.85.2 (boss fights without the window)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.85.3 (portals first)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -7283,6 +7283,13 @@ Builtin.buildPortalFarm = function()
 				end
 			end
 			if joined then continue end
+			local lk = readLock()
+			if lk and lk.by and lk.by ~= LocalPlayer.Name and os.time() - (tonumber(lk.at) or 0) < 150 then
+				pf.status = "waiting for " .. tostring(lk.by) .. " to open a portal"
+				setStatus("Status: Portal - " .. pf.status)
+				task.wait(1)
+				continue
+			end
 			if #gates == 0 then
 				local item = portalItem()
 				if item then
