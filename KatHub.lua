@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.86 (every boss difficulty)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.86.1 (!portal status)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -8643,6 +8643,18 @@ Builtin.buildDiscordBot = function()
 			if not isMe(words[2]) then return end
 			local ok = Builtin.worldBossOnce and Builtin.worldBossOnce()
 			card(msg.id, COLORS.farm, LocalPlayer.Name, if ok then "Fighting the World Boss once (as soon as it's not busy with Dagon or a raid)." else "World Boss remote not found.")
+		elseif cmd == "portal" and words[1] ~= "on" and words[1] ~= "off" then
+			local who = if words[1] == "status" then words[2] else words[1]
+			if not isMe(who) then return end
+			local p = Builtin.portalInfo and Builtin.portalInfo() or {}
+			card(msg.id, if p.on then COLORS.farm else COLORS.warn, LocalPlayer.Name .. " - Portal farm", nil, {
+				{ name = "Portal farm", value = p.on and "on" or "off (`!portal on`)", inline = true },
+				{ name = "Doing", value = tostring(p.status or "-"), inline = true },
+				{ name = "Portals in bag", value = (p.items and #p.items > 0) and table.concat(p.items, "\n") or "none", inline = false },
+				{ name = "Bosses done", value = tostring(p.kills or 0), inline = true },
+				{ name = "Portals opened", value = tostring(p.opened or 0), inline = true },
+				{ name = "Portal runs", value = tostring(p.runs or 0), inline = true },
+			})
 		elseif (cmd == "worldboss" or cmd == "raids") and words[1] == "status" then
 			if not isMe(words[2]) then return end
 			if cmd == "worldboss" then
