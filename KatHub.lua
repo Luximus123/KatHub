@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.86.3 (portal join fix)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.87 (Portals tab)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -3386,6 +3386,7 @@ local miscPage   = makePage("Misc")
 local configPage = makePage("Config")
 Builtin.teleportPage = makePage("Teleport") -- (Builtin field, not a local: buildUI is near Luau's 200-local limit)
 Builtin.minePage = makePage("Mine")
+Builtin.portalPage = makePage("Portals")
 local content: Instance = farmPage
 hline(WINDOW_H - HINT_H - 1)
 local DEFAULT_HINT = "RightShift hides the menu"
@@ -3453,6 +3454,7 @@ addTab("Combat", combatPage)
 addTab("Raids", raidPage)
 addTab("Visual", visualPage)
 addTab("Misc", miscPage)
+addTab("Portals", Builtin.portalPage)
 addTab("Mine", Builtin.minePage)
 addTab("TP", Builtin.teleportPage)
 addTab("Config", configPage)
@@ -7125,25 +7127,18 @@ Builtin.buildPortalFarm = function()
 	local function heartbeat()
 		pcall(function() env.writefile("DagonHub/portal_on_" .. LocalPlayer.Name .. ".txt", tostring(os.time())) end)
 	end
+	local partyWorld = "" -- world of the portal being opened (accounts that turned it off aren't waited for)
 	local function partyAccounts(): { Player }
 		local out = {}
-		local strangers = {}
-		if Builtin.strangersInServer then
-			for _, n in Builtin.strangersInServer() do strangers[string.lower(n)] = true end
-		end
-		for _, plr in Players:GetPlayers() do
-			if plr ~= LocalPlayer and not strangers[string.lower(plr.Name)] then
-				table.insert(out, plr)
-			end
-		end
-		if #out > 0 then return out end
 		for _, plr in Players:GetPlayers() do
 			if plr ~= LocalPlayer then
 				local ok, t = pcall(function()
 					local p = "DagonHub/portal_on_" .. plr.Name .. ".txt"
 					return if env.isfile(p) then tonumber(env.readfile(p)) else nil
 				end)
-				if ok and t and os.time() - t < 40 then table.insert(out, plr) end
+				if ok and t and os.time() - t < 40 and (partyWorld == "" or wantsWorld(plr.Name, partyWorld)) then
+					table.insert(out, plr)
+				end
 			end
 		end
 		return out
@@ -7165,10 +7160,37 @@ Builtin.buildPortalFarm = function()
 		local l = readLock()
 		if l and l.by == LocalPlayer.Name then pcall(function() env.writefile(LOCK, "{}") end) end
 	end
+	local PICK_PATH = "DagonHub/portal_pick_" .. LocalPlayer.Name .. ".json"
+	local picks: { [string]: boolean } = {}
+	pcall(function()
+		if env.isfile(PICK_PATH) then picks = Http:JSONDecode(env.readfile(PICK_PATH)) end
+	end)
+	local function savePicks()
+		pcall(function() env.writefile(PICK_PATH, Http:JSONEncode(picks)) end)
+	end
+	local function picksOf(name: string): { [string]: boolean }
+		if name == LocalPlayer.Name then return picks end
+		local ok, d = pcall(function()
+			local p = "DagonHub/portal_pick_" .. name .. ".json"
+			return if env.isfile(p) then Http:JSONDecode(env.readfile(p)) else nil
+		end)
+		return if ok and type(d) == "table" then d else {}
+	end
+	local function wantsWorld(name: string, world: string): boolean
+		local pk = picksOf(name)
+		local seen = false
+		for id, on in pk do
+			if string.find(id, "portal_" .. world, 1, true) then
+				if on ~= false then return true end
+				seen = true
+			end
+		end
+		return not seen
+	end
 	local function portalItem(): string?
 		local best: string? = nil
 		for id, n in portals do
-			if n > 0 and (itemFailUntil[id] or 0) < os.time() and (not best or id < best) then best = id end
+			if n > 0 and picks[id] ~= false and (itemFailUntil[id] or 0) < os.time() and (not best or id < best) then best = id end
 		end
 		return best
 	end
@@ -7203,6 +7225,7 @@ Builtin.buildPortalFarm = function()
 			return false
 		end
 		pf.opened += 1
+		partyWorld = tostring((gate :: Model):GetAttribute("World") or "")
 		local openedAt = os.clock() - 1
 		local gateName = (gate :: Model).Name
 		local function inside(plr: Player): boolean
@@ -7325,6 +7348,10 @@ Builtin.buildPortalFarm = function()
 			local joined = false
 			for _, g in gates do
 				local key = tostring(g:GetAttribute("RunId") or g.Name) .. tostring(g:GetAttribute("SpawnedAt") or "")
+				if not badRuns[key] and not wantsWorld(LocalPlayer.Name, tostring(g:GetAttribute("World") or "")) then
+					badRuns[key] = true
+					print("[DagonHub][Portal] Skipping the " .. tostring(g:GetAttribute("World")) .. " portal (turned off in the Portals tab)")
+				end
 				if not badRuns[key] then
 					pf.status = "joining a portal"
 					if joinGate(g) then joined = true break end
@@ -7378,7 +7405,8 @@ Builtin.buildPortalFarm = function()
 		for id, n in portals do if n > 0 then table.insert(items, string.sub(id, 8) .. " x" .. n) end end
 		return { on = pf.on, status = pf.status, kills = pf.kills, runs = pf.runs, opened = pf.opened, items = items }
 	end
-	content = farmPage
+	content = Builtin.portalPage
+	sectionHeader("Portal farm")
 	createToggle("Portal farm", "Beats every world boss (10 min cooldowns) and runs portals: joins any open portal, otherwise opens one of yours, waits for your other accounts to walk in, then starts it. Replaces Dagon farming on this account", false, function(on)
 		pf.on = on
 		if on then
@@ -7390,6 +7418,50 @@ Builtin.buildPortalFarm = function()
 			State.farmEnabled = State.masterToggle == true or State.fishOnly == true
 		end
 	end)
+	local doingLine = infoLine("Doing")
+	local statsLine = infoLine("Bosses / opened / runs")
+	sectionHeader("Portals to use (also which ones to join)")
+	local pickHint = infoLine("In your bag")
+	pickHint.Text = "on = open + join it"
+	local made: { [string]: boolean } = {}
+	local function pretty(id: string): string
+		local t = string.gsub(string.sub(id, 8), "_", " ")
+		return (string.gsub(t, "(%a)([%w]*)", function(a, b) return string.upper(a) .. b end))
+	end
+	local function addPortalRows()
+		local ids = {}
+		for id in portals do if not made[id] then table.insert(ids, id) end end
+		for id in picks do if not made[id] then table.insert(ids, id) end end
+		table.sort(ids)
+		if #ids == 0 then return end
+		local was = content
+		content = Builtin.portalPage
+		for _, id in ids do
+			if not made[id] then
+				made[id] = true
+				if picks[id] == nil then picks[id] = true savePicks() end
+				createToggle(pretty(id), "Open this portal when you have it, and join it when another account opens one", picks[id] ~= false, function(on)
+					picks[id] = on
+					savePicks()
+				end)
+			end
+		end
+		content = was
+	end
+	task.spawn(function()
+		while State.alive do
+			pcall(function()
+				addPortalRows()
+				doingLine.Text = tostring(pf.status)
+				statsLine.Text = ("%d / %d / %d"):format(pf.kills, pf.opened, pf.runs)
+				local have = {}
+				for id, n in portals do if n > 0 then table.insert(have, pretty(id) .. " x" .. n) end end
+				pickHint.Text = if #have > 0 then table.concat(have, ", ") else "no portals in your bag"
+			end)
+			task.wait(1)
+		end
+	end)
+	requestItems()
 end
 Builtin.buildWorldBoss = function()
 	local Http = game:GetService("HttpService")
