@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.86.1 (!portal status)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.86.2 (portal start fix)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6988,6 +6988,12 @@ Builtin.buildPortalFarm = function()
 		for _, r in ReplicatedStorage:GetDescendants() do
 			if r:IsA("RemoteEvent") and not skip[r.Name] then
 				track((r :: RemoteEvent).OnClientEvent:Connect(function(...)
+					local first = ...
+					if type(first) == "table" and first.op == "toast" and type(first.text) == "string" then
+						pf.lastToast = first.text
+						pf.toastAt = os.clock()
+						print("[DagonHub][Portal] game says: " .. first.text)
+					end
 					if os.clock() < listenAll then
 						local parts = {}
 						for i, v in { ... } do
@@ -7088,19 +7094,32 @@ Builtin.buildPortalFarm = function()
 					pcall(env.firetouchinterest, root, trig, 1)
 				end
 			end
-			local by = os.clock() + 5
+			local by = os.clock() + 6
 			while os.clock() < by do
-				if inRun() then return true end
+				if inRun() and (getRoot() and (getRoot().Position - trig.Position).Magnitude > 300) then
+					task.wait(1.5)
+					if inRun() then return true end
+				end
 				task.wait(0.25)
 			end
 		end
-		return inRun()
+		return false
 	end
 	local function heartbeat()
 		pcall(function() env.writefile("DagonHub/portal_on_" .. LocalPlayer.Name .. ".txt", tostring(os.time())) end)
 	end
 	local function partyAccounts(): { Player }
 		local out = {}
+		local strangers = {}
+		if Builtin.strangersInServer then
+			for _, n in Builtin.strangersInServer() do strangers[string.lower(n)] = true end
+		end
+		for _, plr in Players:GetPlayers() do
+			if plr ~= LocalPlayer and not strangers[string.lower(plr.Name)] then
+				table.insert(out, plr)
+			end
+		end
+		if #out > 0 then return out end
 		for _, plr in Players:GetPlayers() do
 			if plr ~= LocalPlayer then
 				local ok, t = pcall(function()
@@ -7140,6 +7159,7 @@ Builtin.buildPortalFarm = function()
 		local r = ReplicatedStorage:FindFirstChild("PortalMode")
 		fire(r and r:FindFirstChild("Remote"), { op = "start" })
 	end
+	task.defer(function() pcall(function() hookReplies() end) end)
 	local function openPortal(item: string): boolean
 		if not takeLock() then return false end
 		if #openGates() > 0 then dropLock() return false end
@@ -7183,8 +7203,19 @@ Builtin.buildPortalFarm = function()
 			setStatus(("Status: Portal - waiting for %s to join (%d/%d in)"):format(table.concat(names, ", "), inside + 1, #party + 1))
 			task.wait(1)
 		end
-		print(("[DagonHub][Portal] Starting %s with %d account(s) inside"):format(item, 1 + #partyAccounts()))
-		startRun()
+		local party = partyAccounts()
+		local inside = 1
+		for _, plr in party do if playerInRun(plr) then inside += 1 end end
+		print(("[DagonHub][Portal] Starting %s with %d/%d of your accounts inside"):format(item, inside, #party + 1))
+		for attempt = 1, 5 do
+			if not inRun() then joinGate(gate :: Model) end
+			local asked = os.clock()
+			startRun()
+			task.wait(3)
+			local refused = (pf.toastAt or 0) >= asked and string.find(string.upper(pf.lastToast or ""), "WALK INTO", 1, true)
+			if not refused then break end
+			print("[DagonHub][Portal] Start refused (" .. tostring(pf.lastToast) .. ") - try " .. attempt)
+		end
 		dropLock()
 		return true
 	end
