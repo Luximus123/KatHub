@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.83 (dig while waiting)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.83.1 (shovel + auto dig)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6568,6 +6568,19 @@ Builtin.buildDigWait = function()
 		local n = tonumber(string.match(id, "(%d+)$"))
 		return if n then n * 10 else 1
 	end
+	local function holdShovel()
+		local char = LocalPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not hum then return end
+		local held = char:FindFirstChild("DigShovel")
+		if held and held:IsA("Tool") then return end
+		local tool = LocalPlayer.Backpack:FindFirstChild("DigShovel")
+		if tool and tool:IsA("Tool") then
+			pcall(function() hum:UnequipTools() end)
+			pcall(function() hum:EquipTool(tool :: Tool) end)
+			print("[DagonHub][Dig] Shovel out")
+		end
+	end
 	local function equipBest()
 		refreshState()
 		local owned = dig.state and dig.state.shovels
@@ -6617,6 +6630,10 @@ Builtin.buildDigWait = function()
 				dagonGoneAt = 0
 				if dig.mode ~= "dagon" then
 					fireDig("Auto", false)
+					pcall(function()
+						local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+						if hum then hum:UnequipTools() end
+					end)
 					dig.mode = "dagon"
 					State.farmEnabled = true
 					State.farmStartedAt = os.clock()
@@ -6629,23 +6646,25 @@ Builtin.buildDigWait = function()
 					State.farmEnabled = false
 					print("[DagonHub][Dig] Dagon done - back to digging")
 				end
+				State.farmEnabled = false
 				if dig.mode ~= "digging" then
-					State.farmEnabled = false
+					pcall(setAutoFish, false)
 					goDig()
 					equipBest()
-					fireDig("Auto", true)
+					holdShovel()
+					fireDig("Auto", true) -- the game's own Auto dig does the digging
 					dig.mode = "digging"
 					dig.lastResult = os.clock()
+					print("[DagonHub][Dig] Digging at Twin Beaches (Auto dig on)")
 				end
+				holdShovel()
 				local root = getRoot()
 				if root and (root.Position - DIG_SPOT).Magnitude > 60 then
-					dig.mode = "moving" -- got moved away: walk back next tick
-				elseif not dig.digging then
-					fireDig("Start", (if root then root.Position - Vector3.new(0, 3, 0) else DIG_SPOT))
+					dig.mode = "moving" -- got moved away: go back next tick
 				end
-				if os.clock() - dig.lastResult > 20 then
+				if os.clock() - dig.lastResult > 30 then
 					dig.lastResult = os.clock()
-					dig.mode = "moving" -- nothing dug for 20 s: re-place and re-equip
+					fireDig("Auto", true) -- nothing dug for a while: switch Auto dig on again
 				end
 				setStatus(("Status: digging at Twin Beaches (%d digs) - waiting for Dagon"):format(dig.digs))
 			end
