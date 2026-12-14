@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.85 (portal farm)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.85.1 (portal farm fixes)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6962,6 +6962,44 @@ Builtin.buildPortalFarm = function()
 		{ "Tanya", 29915, 196, 29972 }, { "John Smith", 29962, 208, 29998 }, { "Rimuru", 30049, 253, 29967 },
 	}
 	local OPEN_SPOT = Vector3.new(-50870, -8, -722)
+	local PORTAL_WORLDS = {
+		{ "namek", Vector3.new(-50870, -8, -722) }, { "dragon", Vector3.new(-50870, -8, -722) },
+		{ "leaf", Vector3.new(-520, 1320, 12245) }, { "naruto", Vector3.new(-520, 1320, 12245) },
+		{ "pirate", Vector3.new(49970, 365, -236) }, { "piece", Vector3.new(49970, 365, -236) },
+		{ "jujutsu", Vector3.new(-9978, 10, -130) }, { "shibuya", Vector3.new(-9978, 10, -130) },
+		{ "soul", Vector3.new(564, 156, 6255) }, { "karakura", Vector3.new(564, 156, 6255) },
+		{ "chainsaw", Vector3.new(-7290, 312, 9970) }, { "devil", Vector3.new(-7290, 312, 9970) },
+		{ "clover", Vector3.new(-10450, 1040, 4660) },
+		{ "isekai", Vector3.new(29975, 215, 29980) }, { "tempest", Vector3.new(29975, 215, 29980) },
+	}
+	local function spotFor(item: string): Vector3
+		for _, w in PORTAL_WORLDS do
+			if string.find(item, w[1], 1, true) then return w[2] end
+		end
+		return OPEN_SPOT
+	end
+	local itemFailUntil: { [string]: number } = {}
+	local listenAll = 0
+	local listened = false
+	local function hookReplies()
+		if listened then return end
+		listened = true
+		local skip = { SyncInBattle = true, SeaBossSync = true, SyncItems = true, WeatherChanged = true, GlobalMessage = true, DigUpdate = true }
+		for _, r in ReplicatedStorage:GetDescendants() do
+			if r:IsA("RemoteEvent") and not skip[r.Name] then
+				track((r :: RemoteEvent).OnClientEvent:Connect(function(...)
+					if os.clock() < listenAll then
+						local parts = {}
+						for i, v in { ... } do
+							local t = if type(v) == "table" then (pcall(function() return Http:JSONEncode(v) end) and Http:JSONEncode(v) or "{table}") else tostring(v)
+							parts[i] = string.sub(t, 1, 200)
+						end
+						print("[DagonHub][Portal] server -> " .. r.Name .. ": " .. table.concat(parts, " | "))
+					end
+				end))
+			end
+		end
+	end
 	local readyAt: { [string]: number } = {}
 	local fails: { [string]: number } = {}
 	local IDS_PATH = "DagonHub/boss_ids.json"
@@ -7094,7 +7132,7 @@ Builtin.buildPortalFarm = function()
 	local function portalItem(): string?
 		local best: string? = nil
 		for id, n in portals do
-			if n > 0 and (not best or id < best) then best = id end
+			if n > 0 and (itemFailUntil[id] or 0) < os.time() and (not best or id < best) then best = id end
 		end
 		return best
 	end
@@ -7108,9 +7146,11 @@ Builtin.buildPortalFarm = function()
 		local before = {}
 		for _, g in openGates() do before[g] = true end
 		setStatus("Status: Portal - opening " .. item)
-		tp(OPEN_SPOT)
-		task.wait(1)
-		print("[DagonHub][Portal] Opening " .. item)
+		tp(spotFor(item))
+		task.wait(1.5)
+		print("[DagonHub][Portal] Opening " .. item .. " at " .. tostring(spotFor(item)))
+		hookReplies()
+		listenAll = os.clock() + 4
 		fire(remote("UseItem"), item, 1)
 		local gate: Model? = nil
 		local by = os.clock() + 10
@@ -7119,8 +7159,8 @@ Builtin.buildPortalFarm = function()
 			if not gate then task.wait(0.3) end
 		until gate or os.clock() > by
 		if not gate then
-			print("[DagonHub][Portal] No gate appeared after using " .. item)
-			portals[item] = 0
+			print("[DagonHub][Portal] No gate appeared after using " .. item .. " - not trying it again for 15 min")
+			itemFailUntil[item] = os.time() + 900
 			requestItems()
 			dropLock()
 			return false
@@ -7181,6 +7221,7 @@ Builtin.buildPortalFarm = function()
 		local part = m and bossRoot(m)
 		local bossPos = if part then part.Position else spot
 		setStatus("Status: Portal farm - fighting " .. name)
+		print("[DagonHub][Portal] Going to " .. name)
 		tp(bossPos + Vector3.new(0, 2, 6), bossPos)
 		task.wait(0.6)
 		m = m or npcModel(name)
@@ -7207,9 +7248,15 @@ Builtin.buildPortalFarm = function()
 			id = id or guessId(name)
 		else
 			fire(remote("OpenNPCDialog"), id)
-			task.wait(0.4)
 		end
+		task.wait(1.5)
+		hookReplies()
+		listenAll = os.clock() + 5
+		print(("[DagonHub][Portal] StartNPCBattle(%s) - remote %s"):format(tostring(id), tostring(remote("StartNPCBattle") and remote("StartNPCBattle"):GetFullName())))
 		fire(remote("StartNPCBattle"), id)
+		task.delay(5, function()
+			if not cooldownLeft(npcModel(name)) and pf.on then fire(remote("StartNPCBattle"), id) end
+		end)
 		local by = os.clock() + 45
 		while os.clock() < by and pf.on and State.alive do
 			task.wait(1)
