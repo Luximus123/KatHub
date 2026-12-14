@@ -429,7 +429,7 @@ CFG.REWARD_TAIL_SECONDS      = 3
 CFG.REWARD_SHOW_SECONDS      = 45
 CFG.REWARD_REMOTE_WORDS      = { "Reward", "Drop", "Loot", "Notify", "Prize", "Item", "Catch", "Toast", "Message", "Grant" }
 CFG.REWARD_STAT_IGNORE       = { "Cast", "Floor", "Roll", "Time", "Played", "Stage", "Luck", "Speed", "Level", "Exp", "XP", "Ping", "FPS" }
-local SCRIPT_VERSION = "2.84.3 (portal scan)" -- shown in the menu header and the log, to spot old copies
+local SCRIPT_VERSION = "2.85 (portal farm)" -- shown in the menu header and the log, to spot old copies
 local LOG_PATH = "DagonHub/log_" .. game:GetService("Players").LocalPlayer.Name .. ".txt"
 local print, warn
 do
@@ -6947,6 +6947,359 @@ Builtin.buildWeatherHunter = function()
 		return { on = hunt.on, targets = hunt.targets, hops = hunt.hops, weather = currentWeather(), found = hunt.found == game.JobId }
 	end
 end
+Builtin.buildPortalFarm = function()
+	local env = getfenv() :: any
+	local Http = game:GetService("HttpService")
+	local pf = { on = false, mode = "idle", kills = 0, runs = 0, opened = 0, status = "off" }
+	local BOSSES = {
+		{ "Goku", -50901, -14, -731 }, { "Vegeta", -50867, -13, -730 }, { "Frieza", -50857, -13, -708 },
+		{ "Naruto", -561, 1315, 12233 }, { "Kakashi", -517, 1315, 12255 }, { "Pain", -476, 1315, 12243 },
+		{ "Usopp", 49959, 360, -224 }, { "Sanji", 49973, 360, -248 }, { "Doflamingo", 49990, 361, -236 },
+		{ "Itadori", -10012, 6, -144 }, { "Toji", -9975, 6, -119 }, { "Sukuna", -9947, 5, -132 },
+		{ "Rukia", 532, 152, 6235 }, { "Ichigo", 564, 151, 6273 }, { "Aizen", 597, 153, 6253 },
+		{ "Power", -7308, 307, 9961 }, { "Denji", -7290, 307, 9981 }, { "Makima", -7268, 307, 9971 },
+		{ "Magna", -10495, 1033, 4610 }, { "Nacht", -10455, 1033, 4715 }, { "Yami", -10396, 1036, 4659 },
+		{ "Tanya", 29915, 196, 29972 }, { "John Smith", 29962, 208, 29998 }, { "Rimuru", 30049, 253, 29967 },
+	}
+	local OPEN_SPOT = Vector3.new(-50870, -8, -722)
+	local readyAt: { [string]: number } = {}
+	local fails: { [string]: number } = {}
+	local IDS_PATH = "DagonHub/boss_ids.json"
+	local bossIds: { [string]: string } = {}
+	pcall(function()
+		if env.isfile(IDS_PATH) then bossIds = Http:JSONDecode(env.readfile(IDS_PATH)) end
+	end)
+	local portals: { [string]: number } = {}
+	pcall(function()
+		local r = findRemoteIn(ReplicatedStorage, "SyncItems")
+		if r and r:IsA("RemoteEvent") then
+			track((r :: RemoteEvent).OnClientEvent:Connect(function(data)
+				if type(data) ~= "table" then return end
+				local fresh = {}
+				for k, v in data do
+					if type(k) == "string" and string.sub(k, 1, 7) == "portal_" and type(v) == "number" then fresh[k] = v end
+				end
+				portals = fresh
+			end))
+		end
+	end)
+	local function requestItems()
+		pcall(function()
+			local r = findRemoteIn(ReplicatedStorage, "RequestItemSync")
+			if r and r:IsA("RemoteEvent") then (r :: RemoteEvent):FireServer() end
+		end)
+	end
+	local function remote(name: string): Instance?
+		local rem = ReplicatedStorage:FindFirstChild("Remotes")
+		return (rem and rem:FindFirstChild(name)) or findRemoteIn(ReplicatedStorage, name)
+	end
+	local function fire(r: Instance?, ...)
+		local args = table.pack(...)
+		pcall(function()
+			if r and r:IsA("RemoteEvent") then (r :: RemoteEvent):FireServer(table.unpack(args, 1, args.n))
+			elseif r and r:IsA("RemoteFunction") then (r :: RemoteFunction):InvokeServer(table.unpack(args, 1, args.n)) end
+		end)
+	end
+	local function tp(pos: Vector3, look: Vector3?)
+		local root = getRoot()
+		if not root then return end
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.CFrame = if look then CFrame.lookAt(pos, Vector3.new(look.X, pos.Y, look.Z)) else CFrame.new(pos)
+		requestStreamAround(pos)
+	end
+	local function gatesFolder(): Instance? return workspace:FindFirstChild("PortalModeGates") end
+	local function openGates(): { Model }
+		local out = {}
+		local f = gatesFolder()
+		if f then
+			for _, g in f:GetChildren() do
+				if g:IsA("Model") and string.sub(g.Name, 1, 5) == "Gate_" and g:FindFirstChild("TravelTrigger") then table.insert(out, g) end
+			end
+		end
+		return out
+	end
+	local function nearArena(pos: Vector3): boolean
+		local f = gatesFolder()
+		if not f then return false end
+		for _, a in f:GetChildren() do
+			if a:IsA("Model") and string.sub(a.Name, 1, 6) == "Arena_" then
+				local ok, p = pcall(function() return a:GetPivot().Position end)
+				if ok and p and (p - pos).Magnitude < 400 then return true end
+			end
+		end
+		return false
+	end
+	local function playerInRun(plr: Player): boolean
+		local c = plr.Character
+		local hrp = c and c:FindFirstChild("HumanoidRootPart")
+		return hrp ~= nil and hrp:IsA("BasePart") and nearArena(hrp.Position)
+	end
+	local function inRun(): boolean return playerInRun(LocalPlayer) end
+	local badRuns: { [string]: boolean } = {} -- gates we couldn't get into (already started)
+	local function joinGate(g: Model): boolean
+		local trig = g:FindFirstChild("TravelTrigger")
+		if not (trig and trig:IsA("BasePart")) then return false end
+		setStatus("Status: Portal - walking into " .. tostring(g:GetAttribute("World") or g.Name))
+		for _ = 1, 3 do
+			tp(trig.Position)
+			if type(env.firetouchinterest) == "function" then
+				local root = getRoot()
+				if root then
+					pcall(env.firetouchinterest, root, trig, 0)
+					task.wait(0.1)
+					pcall(env.firetouchinterest, root, trig, 1)
+				end
+			end
+			local by = os.clock() + 5
+			while os.clock() < by do
+				if inRun() then return true end
+				task.wait(0.25)
+			end
+		end
+		return inRun()
+	end
+	local function heartbeat()
+		pcall(function() env.writefile("DagonHub/portal_on_" .. LocalPlayer.Name .. ".txt", tostring(os.time())) end)
+	end
+	local function partyAccounts(): { Player }
+		local out = {}
+		for _, plr in Players:GetPlayers() do
+			if plr ~= LocalPlayer then
+				local ok, t = pcall(function()
+					local p = "DagonHub/portal_on_" .. plr.Name .. ".txt"
+					return if env.isfile(p) then tonumber(env.readfile(p)) else nil
+				end)
+				if ok and t and os.time() - t < 40 then table.insert(out, plr) end
+			end
+		end
+		return out
+	end
+	local LOCK = "DagonHub/portal_lock.json"
+	local function readLock(): any
+		local ok, d = pcall(function() return if env.isfile(LOCK) then Http:JSONDecode(env.readfile(LOCK)) else nil end)
+		return if ok and type(d) == "table" then d else nil
+	end
+	local function takeLock(): boolean
+		local l = readLock()
+		if l and l.by ~= LocalPlayer.Name and os.time() - (tonumber(l.at) or 0) < 150 then return false end
+		pcall(function() env.writefile(LOCK, Http:JSONEncode({ by = LocalPlayer.Name, at = os.time() })) end)
+		task.wait(1 + math.random() * 1.5)
+		local again = readLock()
+		return again ~= nil and again.by == LocalPlayer.Name
+	end
+	local function dropLock()
+		local l = readLock()
+		if l and l.by == LocalPlayer.Name then pcall(function() env.writefile(LOCK, "{}") end) end
+	end
+	local function portalItem(): string?
+		local best: string? = nil
+		for id, n in portals do
+			if n > 0 and (not best or id < best) then best = id end
+		end
+		return best
+	end
+	local function startRun()
+		local r = ReplicatedStorage:FindFirstChild("PortalMode")
+		fire(r and r:FindFirstChild("Remote"), { op = "start" })
+	end
+	local function openPortal(item: string): boolean
+		if not takeLock() then return false end
+		if #openGates() > 0 then dropLock() return false end
+		local before = {}
+		for _, g in openGates() do before[g] = true end
+		setStatus("Status: Portal - opening " .. item)
+		tp(OPEN_SPOT)
+		task.wait(1)
+		print("[DagonHub][Portal] Opening " .. item)
+		fire(remote("UseItem"), item, 1)
+		local gate: Model? = nil
+		local by = os.clock() + 10
+		repeat
+			for _, g in openGates() do if not before[g] then gate = g end end
+			if not gate then task.wait(0.3) end
+		until gate or os.clock() > by
+		if not gate then
+			print("[DagonHub][Portal] No gate appeared after using " .. item)
+			portals[item] = 0
+			requestItems()
+			dropLock()
+			return false
+		end
+		pf.opened += 1
+		if not joinGate(gate :: Model) then
+			print("[DagonHub][Portal] Couldn't walk into the gate I opened")
+			dropLock()
+			return false
+		end
+		local waitUntil = os.clock() + 120
+		while State.alive and pf.on and os.clock() < waitUntil do
+			heartbeat()
+			local party = partyAccounts()
+			local inside, names = 0, {}
+			for _, plr in party do
+				if playerInRun(plr) then inside += 1 else table.insert(names, plr.Name) end
+			end
+			if inside >= #party then break end
+			setStatus(("Status: Portal - waiting for %s to join (%d/%d in)"):format(table.concat(names, ", "), inside + 1, #party + 1))
+			task.wait(1)
+		end
+		print(("[DagonHub][Portal] Starting %s with %d account(s) inside"):format(item, 1 + #partyAccounts()))
+		startRun()
+		dropLock()
+		return true
+	end
+	local function npcModel(name: string): Model?
+		local npcs = workspace:FindFirstChild("NPCs")
+		local m = npcs and npcs:FindFirstChild(name)
+		return if m and m:IsA("Model") then m else nil
+	end
+	local function cooldownLeft(m: Model?): number?
+		if not m then return nil end
+		for _, d in m:GetDescendants() do
+			if d:IsA("TextLabel") then
+				local t = string.lower(string.gsub(d.Text, "<[^>]->", ""))
+				if string.find(t, "%d") and string.match(t, "^[%d%shms:]+$") and string.find(t, "[hms]") then
+					local total = 0
+					for num, unit in string.gmatch(t, "(%d+)%s*([hms])") do
+						total += tonumber(num) * (if unit == "h" then 3600 elseif unit == "m" then 60 else 1)
+					end
+					if total > 0 then return total end
+				end
+			end
+		end
+		return nil
+	end
+	local function guessId(name: string): string
+		return "boss_" .. string.gsub(string.lower(name), "%s+", "_")
+	end
+	local function fightBoss(b: any): boolean
+		local name = b[1]
+		local m = npcModel(name)
+		local left = cooldownLeft(m)
+		if left then readyAt[name] = os.time() + left + 2 return false end
+		local spot = Vector3.new(b[2], b[3], b[4])
+		local part = m and bossRoot(m)
+		local bossPos = if part then part.Position else spot
+		setStatus("Status: Portal farm - fighting " .. name)
+		tp(bossPos + Vector3.new(0, 2, 6), bossPos)
+		task.wait(0.6)
+		m = m or npcModel(name)
+		left = cooldownLeft(m)
+		if left then readyAt[name] = os.time() + left + 2 return false end
+		local id = bossIds[name]
+		if not id then
+			local prompt = m and m:FindFirstChildWhichIsA("ProximityPrompt", true)
+			if prompt and type(env.fireproximityprompt) == "function" and type(env.hookmetamethod) == "function" then
+				hookRaidDialog()
+				lastRaidDialog = nil
+				listenForDialog = true
+				pcall(env.fireproximityprompt, prompt)
+				local by = os.clock() + 2
+				while not lastRaidDialog and os.clock() < by do task.wait(0.1) end
+				listenForDialog = false
+				if lastRaidDialog and string.sub(lastRaidDialog, 1, 5) == "boss_" then
+					id = lastRaidDialog
+					bossIds[name] = id :: string
+					pcall(function() env.writefile(IDS_PATH, Http:JSONEncode(bossIds)) end)
+					print("[DagonHub][Portal] " .. name .. " id: " .. tostring(id))
+				end
+			end
+			id = id or guessId(name)
+		else
+			fire(remote("OpenNPCDialog"), id)
+			task.wait(0.4)
+		end
+		fire(remote("StartNPCBattle"), id)
+		local by = os.clock() + 45
+		while os.clock() < by and pf.on and State.alive do
+			task.wait(1)
+			left = cooldownLeft(npcModel(name))
+			if left then
+				readyAt[name] = os.time() + left + 2
+				fails[name] = nil
+				pf.kills += 1
+				print(("[DagonHub][Portal] Beat %s (back in %ds)"):format(name, left))
+				return true
+			end
+			if #openGates() > 0 and not inRun() then return false end
+		end
+		fails[name] = (fails[name] or 0) + 1
+		local backoff = ({ 180, 600, 1800 })[math.min(fails[name], 3)]
+		readyAt[name] = os.time() + backoff
+		print(("[DagonHub][Portal] %s didn't go down (can't afford it / lost?) - trying again in %d min"):format(name, backoff // 60))
+		return false
+	end
+	task.spawn(function()
+		local lastBeat, lastItems = 0, 0
+		local wasInRun = false
+		while State.alive do
+			task.wait(0.5)
+			if not pf.on then pf.status = "off" continue end
+			State.farmEnabled = false
+			if os.clock() - lastBeat > 10 then lastBeat = os.clock() heartbeat() end
+			if os.clock() - lastItems > 60 then lastItems = os.clock() requestItems() end
+			if State.raidActive then continue end
+			if inRun() then
+				if not wasInRun then wasInRun = true pf.runs += 1 print("[DagonHub][Portal] In a portal run") end
+				pf.status = "in a portal run"
+				setStatus("Status: Portal run - Auto Fight is playing it")
+				continue
+			end
+			if wasInRun then wasInRun = false print("[DagonHub][Portal] Portal run over") end
+			local gates = openGates()
+			local joined = false
+			for _, g in gates do
+				local key = tostring(g:GetAttribute("RunId") or g.Name) .. tostring(g:GetAttribute("SpawnedAt") or "")
+				if not badRuns[key] then
+					pf.status = "joining a portal"
+					if joinGate(g) then joined = true break end
+					badRuns[key] = true
+					print("[DagonHub][Portal] Couldn't get into " .. g.Name .. " (already started?)")
+				end
+			end
+			if joined then continue end
+			if #gates == 0 then
+				local item = portalItem()
+				if item then
+					pf.status = "opening " .. item
+					if openPortal(item) then continue end
+				end
+			end
+			local now = os.time()
+			local nxt: any = nil
+			for _, b in BOSSES do
+				if (readyAt[b[1]] or 0) <= now then nxt = b break end
+			end
+			if nxt then
+				pf.status = "fighting " .. nxt[1]
+				fightBoss(nxt)
+			else
+				local soonest = math.huge
+				for _, b in BOSSES do soonest = math.min(soonest, readyAt[b[1]] or 0) end
+				pf.status = ("all bosses on cooldown (next in %ds)"):format(math.max(0, soonest - now))
+				setStatus("Status: Portal farm - " .. pf.status)
+				task.wait(2)
+			end
+		end
+	end)
+	Builtin.portalInfo = function(): any
+		local items = {}
+		for id, n in portals do if n > 0 then table.insert(items, string.sub(id, 8) .. " x" .. n) end end
+		return { on = pf.on, status = pf.status, kills = pf.kills, runs = pf.runs, opened = pf.opened, items = items }
+	end
+	content = farmPage
+	createToggle("Portal farm", "Beats every world boss (10 min cooldowns) and runs portals: joins any open portal, otherwise opens one of yours, waits for your other accounts to walk in, then starts it. Replaces Dagon farming on this account", false, function(on)
+		pf.on = on
+		if on then
+			requestItems()
+			heartbeat()
+		else
+			pcall(function() env.writefile("DagonHub/portal_on_" .. LocalPlayer.Name .. ".txt", "0") end)
+			dropLock()
+			State.farmEnabled = State.masterToggle == true or State.fishOnly == true
+		end
+	end)
+end
 Builtin.buildWorldBoss = function()
 	local Http = game:GetService("HttpService")
 	local wb = { on = false, inFight = false, lastNotify = "", notifyAt = 0, nextTry = 0, kills = 0 }
@@ -7342,6 +7695,7 @@ Builtin.buildPopupCloser()
 Builtin.buildWorldBoss()
 Builtin.buildDagonPanel()
 Builtin.buildDigWait()
+Builtin.buildPortalFarm()
 local function buildWebhook()
 	local env = getfenv() :: any
 	local Http = game:GetService("HttpService")
@@ -8123,7 +8477,7 @@ Builtin.buildDiscordBot = function()
 				}, "\n") },
 				{ name = "🎣 Farm", inline = false, value = table.concat({
 					"`!start` `!stop` `!restart` - Master Farm on / off / restart loop",
-					"`!raids on|off` `!worldboss on|off|once` `!fishonly on|off` `!dig on|off`",
+					"`!raids on|off` `!worldboss on|off|once` `!fishonly on|off` `!dig on|off` `!portal on|off`",
 					"`!priority dagon|raids` `!raidorder [<raid> up|down|top]`",
 					"`!team [dagon|raid <1-4>]` `!mine on|off` `!ore <ore> on|off`",
 					"`!toggle <setting> on|off` `!toggles`",
@@ -8281,7 +8635,7 @@ Builtin.buildDiscordBot = function()
 					{ name = "In a raid now", value = State.raidActive and "yes" or "no", inline = true },
 				})
 			end
-		elseif cmd == "toggle" or cmd == "raids" or cmd == "worldboss" or cmd == "fishonly" or cmd == "dig" then
+		elseif cmd == "toggle" or cmd == "raids" or cmd == "worldboss" or cmd == "fishonly" or cmd == "dig" or cmd == "portal" then
 			local query, state, who
 			if cmd == "toggle" then
 				local idx = table.find(words, "on") or table.find(words, "off")
@@ -8290,7 +8644,7 @@ Builtin.buildDiscordBot = function()
 					state, who = words[idx], words[idx + 1]
 				end
 			else
-				local SHORT = { raids = "auto raids", worldboss = "auto world boss", fishonly = "fish dagon out only", dig = "dig while waiting for dagon" }
+				local SHORT = { raids = "auto raids", worldboss = "auto world boss", fishonly = "fish dagon out only", dig = "dig while waiting for dagon", portal = "portal farm" }
 				query = SHORT[cmd]
 				state, who = words[1], words[2]
 			end
